@@ -47,6 +47,10 @@ phpMyAdmin). En producción la base no se llama igual que en local.
 | `044_routine_supersets.sql` | `workout_routine_exercises.superset_with_next` (biseries) |
 | `045_activity_timers.sql` | `activity_timers` (cronómetro de actividades) |
 | `046_payment_planner.sql` | `fixed_monthly_expenses.frequency`, `start_date`, `end_date`, `charge_mode`, `manual_since` (plan de pagos) |
+| `047_exercise_muscle_groups.sql` | `exercise_catalog.muscle_group` (series por grupo muscular) |
+
+En producción (base `vitalist`), la 047 se aplica con
+`prod_20261229_muscle_groups.sql`, que se puede repetir.
 
 ### Exportar e importar datos
 

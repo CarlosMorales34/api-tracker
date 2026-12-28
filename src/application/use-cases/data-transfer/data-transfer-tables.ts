@@ -1,4 +1,5 @@
 import { EXPENSE_FREQUENCIES } from '../../../shared/utils/scheduled-expense';
+import { MUSCLE_GROUPS } from '../../../shared/utils/muscle-groups';
 import { RowScope } from '../../../domain/repositories/data-transfer.repository';
 
 // The whitelist of what an export holds and an import may write. A table or
@@ -318,7 +319,7 @@ export const DATA_TABLES: TableSpec[] = [
   { name: 'metric_entries', through: 'metric_id', columns: { id, metric_id: ref('metrics'), value: { type: 'double' }, note: nullable(str(280)), recorded_at: datetime } },
 
   // Training
-  { name: 'exercise_catalog', keys: [['normalized_name']], columns: { id, name: str(255), normalized_name: str(255), created_at: createdAt } },
+  { name: 'exercise_catalog', keys: [['normalized_name']], columns: { id, name: str(255), normalized_name: str(255), created_at: createdAt, muscle_group: nullable(oneOf(...MUSCLE_GROUPS)) } },
   { name: 'exercise_aliases', keys: [['normalized_name']], columns: { normalized_name: str(255), exercise_id: ref('exercise_catalog') } },
   {
     name: 'workout_routines',

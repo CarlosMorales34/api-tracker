@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { DomainError, NotFoundError } from '../../../../domain/errors/domain.error';
 import { CatalogExercise, ExerciseCatalogRepository } from '../../../../domain/repositories/exercise-catalog.repository';
 import { normalizeExerciseName } from '../../../../shared/utils/exercise-name';
+import type { MuscleGroup } from '../../../../shared/utils/muscle-groups';
+
+// False until migration 047 is applied.
+export async function hasMuscleGroupColumn(pool: Pool): Promise<boolean> {
+  const [rows] = await pool.query<RowDataPacket[]>("SHOW COLUMNS FROM exercise_catalog LIKE 'muscle_group'");
+  return rows.length > 0;
+}
 
 export async function resolveExerciseIdentity(connection: PoolConnection, userId: string, input: { exerciseId?: string | null; name: string }): Promise<{ id: string; name: string }> {
   const key = normalizeExerciseName(input.name);
@@ -27,13 +34,14 @@ export class MysqlExerciseCatalogRepository implements ExerciseCatalogRepository
   constructor(private readonly pool: Pool) {}
 
   async list(userId: string): Promise<CatalogExercise[]> {
+    const classifiable = await hasMuscleGroupColumn(this.pool);
     const [rows] = await this.pool.query<RowDataPacket[]>(
-      `SELECT ec.id, ec.name, (SELECT COUNT(*) FROM workout_exercises we WHERE we.exercise_id = ec.id) AS record_count
+      `SELECT ec.id, ec.name, (SELECT COUNT(*) FROM workout_exercises we WHERE we.exercise_id = ec.id) AS record_count${classifiable ? ', ec.muscle_group' : ''}
        FROM exercise_catalog ec WHERE ec.user_id = ? ORDER BY ec.name`, [userId]);
     const [aliases] = await this.pool.query<RowDataPacket[]>('SELECT exercise_id, normalized_name FROM exercise_aliases WHERE user_id = ?', [userId]);
     const byId = new Map<string, string[]>();
     for (const alias of aliases) { const list = byId.get(alias.exercise_id) ?? []; list.push(alias.normalized_name); byId.set(alias.exercise_id, list); }
-    return rows.map(row => ({ id: row.id, name: row.name, aliases: byId.get(row.id) ?? [], recordCount: Number(row.record_count) }));
+    return rows.map(row => ({ id: row.id, name: row.name, aliases: byId.get(row.id) ?? [], recordCount: Number(row.record_count), ...(classifiable ? { muscleGroup: row.muscle_group ?? null } : {}) }));
   }
 
   async create(userId: string, name: string): Promise<CatalogExercise> {
@@ -42,6 +50,15 @@ export class MysqlExerciseCatalogRepository implements ExerciseCatalogRepository
     try { await connection.beginTransaction(); exercise = await resolveExerciseIdentity(connection, userId, { name }); await connection.commit(); }
     catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
     return (await this.list(userId)).find(row => row.id === exercise.id)!;
+  }
+
+  async setMuscleGroup(userId: string, id: string, muscleGroup: MuscleGroup | null): Promise<void> {
+    if (!(await hasMuscleGroupColumn(this.pool))) {
+      throw new DomainError('Los grupos musculares aún no están disponibles: falta la migración 047');
+    }
+    // mysql2 counts matched rows, so saving the same group again is not "not found".
+    const [result] = await this.pool.query<ResultSetHeader>('UPDATE exercise_catalog SET muscle_group = ? WHERE id = ? AND user_id = ?', [muscleGroup, id, userId]);
+    if (!result.affectedRows) throw new NotFoundError('Exercise', id);
   }
 
   async rename(userId: string, id: string, name: string): Promise<void> {
@@ -60,6 +77,7 @@ export class MysqlExerciseCatalogRepository implements ExerciseCatalogRepository
 
   async merge(userId: string, sourceId: string, targetId: string): Promise<void> {
     if (sourceId === targetId) throw new DomainError('Selecciona dos ejercicios diferentes');
+    const classifiable = await hasMuscleGroupColumn(this.pool);
     const connection = await this.pool.getConnection();
     try {
       await connection.beginTransaction();
@@ -68,6 +86,11 @@ export class MysqlExerciseCatalogRepository implements ExerciseCatalogRepository
       await connection.query('UPDATE workout_exercises SET exercise_id = ? WHERE exercise_id = ?', [targetId, sourceId]);
       await connection.query('UPDATE workout_routine_exercises SET exercise_id = ? WHERE exercise_id = ?', [targetId, sourceId]);
       await connection.query('UPDATE exercise_aliases SET exercise_id = ? WHERE user_id = ? AND exercise_id = ?', [targetId, userId, sourceId]);
+      if (classifiable) {
+        await connection.query(
+          'UPDATE exercise_catalog target JOIN exercise_catalog source ON source.id = ? SET target.muscle_group = COALESCE(target.muscle_group, source.muscle_group) WHERE target.id = ? AND target.user_id = ?',
+          [sourceId, targetId, userId]);
+      }
       await connection.query('DELETE FROM exercise_catalog WHERE id = ? AND user_id = ?', [sourceId, userId]);
       await connection.commit();
     } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
