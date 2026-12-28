@@ -55,6 +55,12 @@ import { MysqlFinanceSettingsRepository } from '../../database/mysql/repositorie
 import { MysqlFinanceDebtPaymentRepository } from '../../database/mysql/repositories/mysql-finance-debt-payment.repository';
 import { MysqlFinanceSavingsRepository } from '../../database/mysql/repositories/mysql-finance-savings.repository';
 import { MysqlFinanceAnnualIncomeRepository } from '../../database/mysql/repositories/mysql-finance-annual-income.repository';
+import { GetPaymentPlanUseCase } from '../../../application/use-cases/finance/get-payment-plan.use-case';
+import { RecordScheduledPaymentUseCase } from '../../../application/use-cases/finance/record-scheduled-payment.use-case';
+import { PaymentPlanController } from '../../../presentation/controllers/payment-plan.controller';
+import { MysqlActivityTimerRepository } from '../../database/mysql/repositories/mysql-activity-timer.repository';
+import { ActivityTimerUseCase } from '../../../application/use-cases/activity-timer/activity-timer.use-case';
+import { ActivityTimerController } from '../../../presentation/controllers/activity-timer.controller';
 import { MysqlDailyExpenseRepository } from '../../database/mysql/repositories/mysql-daily-expense.repository';
 import { MysqlFixedMonthlyExpenseRepository } from '../../database/mysql/repositories/mysql-fixed-monthly-expense.repository';
 import { MysqlFixedExpenseChargeRepository } from '../../database/mysql/repositories/mysql-fixed-expense-charge.repository';
@@ -110,6 +116,7 @@ import { CreateSavingsEntryUseCase } from '../../../application/use-cases/financ
 import { ListFinanceAnnualIncomeUseCase } from '../../../application/use-cases/finance/list-finance-annual-income.use-case';
 import { UpsertFinanceAnnualIncomeUseCase } from '../../../application/use-cases/finance/upsert-finance-annual-income.use-case';
 import { DeleteFinanceAnnualIncomeUseCase } from '../../../application/use-cases/finance/delete-finance-annual-income.use-case';
+import { ListRecentExpenseConceptsUseCase } from '../../../application/use-cases/expenses/list-recent-expense-concepts.use-case';
 import { ListDailyExpensesUseCase } from '../../../application/use-cases/expenses/list-daily-expenses.use-case';
 import { CreateDailyExpenseUseCase } from '../../../application/use-cases/expenses/create-daily-expense.use-case';
 import { UpdateDailyExpenseUseCase } from '../../../application/use-cases/expenses/update-daily-expense.use-case';
@@ -371,6 +378,7 @@ export function createServer(pool: Pool): Express {
     dailyExpenseRepository,
     fixedMonthlyExpenseRepository,
     chargeDueFixedExpensesUseCase,
+    fixedExpenseChargeRepository,
   );
   const createMoneyEntryUseCase = new CreateMoneyEntryUseCase(moneyEntryRepository, financeSettingsRepository);
   const updateMoneyEntryUseCase = new UpdateMoneyEntryUseCase(moneyEntryRepository, financeSettingsRepository);
@@ -388,6 +396,7 @@ export function createServer(pool: Pool): Express {
     monthlyBudgetRepository,
     dailyExpenseRepository,
     fixedMonthlyExpenseRepository,
+    fixedExpenseChargeRepository,
   );
   const updateMonthlyBudgetUseCase = new UpdateMonthlyBudgetUseCase(monthlyBudgetRepository, financeSettingsRepository);
   const getSavingsSummaryUseCase = new GetSavingsSummaryUseCase(
@@ -451,7 +460,7 @@ export function createServer(pool: Pool): Express {
   const deleteDailyExpenseUseCase = new DeleteDailyExpenseUseCase(dailyExpenseRepository, financeSettingsRepository);
   const listFixedExpensesUseCase = new ListFixedExpensesUseCase(fixedMonthlyExpenseRepository);
   const createFixedExpenseUseCase = new CreateFixedExpenseUseCase(fixedMonthlyExpenseRepository);
-  const updateFixedExpenseUseCase = new UpdateFixedExpenseUseCase(fixedMonthlyExpenseRepository);
+  const updateFixedExpenseUseCase = new UpdateFixedExpenseUseCase(fixedMonthlyExpenseRepository, fixedExpenseChargeRepository);
   const deleteFixedExpenseUseCase = new DeleteFixedExpenseUseCase(fixedMonthlyExpenseRepository);
   const getExpensesSummaryUseCase = new GetExpensesSummaryUseCase(
     moneyEntryRepository,
@@ -459,6 +468,7 @@ export function createServer(pool: Pool): Express {
     fixedMonthlyExpenseRepository,
     financeSettingsRepository,
     chargeDueFixedExpensesUseCase,
+    fixedExpenseChargeRepository,
   );
 
   const getWeightYearUseCase = new GetWeightYearUseCase(weightEntryRepository, weightSettingsRepository);
@@ -599,6 +609,7 @@ export function createServer(pool: Pool): Express {
     updateFixedExpenseUseCase,
     deleteFixedExpenseUseCase,
     getExpensesSummaryUseCase,
+    new ListRecentExpenseConceptsUseCase(dailyExpenseRepository),
     expenseCategoriesController,
   );
   const weightController = new WeightController(
@@ -684,6 +695,25 @@ export function createServer(pool: Pool): Express {
       metricEntryController,
       activityCategoryController,
       activityController,
+      paymentPlanController: new PaymentPlanController(
+        new GetPaymentPlanUseCase(
+          financeIncomeConfirmationRepository,
+          financeSettingsRepository,
+          fixedMonthlyExpenseRepository,
+          fixedExpenseChargeRepository,
+          creditCardRepository,
+          chargeDueFixedExpensesUseCase,
+          cardInstallmentRepository,
+        ),
+        new RecordScheduledPaymentUseCase(fixedMonthlyExpenseRepository, fixedExpenseChargeRepository),
+      ),
+      activityTimerController: new ActivityTimerController(
+        new ActivityTimerUseCase(
+          activityRepository,
+          activityCategoryRepository,
+          new MysqlActivityTimerRepository(pool, activityLogRepository),
+        ),
+      ),
       activitySuggestionController,
       fixedRoutineController,
       activityLogController,

@@ -1,7 +1,7 @@
 import { FinanceSettingsRepository } from '../../../domain/repositories/finance-settings.repository';
 import { FixedExpenseChargeRepository } from '../../../domain/repositories/fixed-expense-charge.repository';
 import { FixedMonthlyExpenseRepository } from '../../../domain/repositories/fixed-monthly-expense.repository';
-import { monthlyOccurrenceDate } from '../../../shared/utils/finance-calculations';
+import { autoDates, settlesByMonth } from '../../../shared/utils/scheduled-expense';
 import { todayDateOnly } from '../../../shared/utils/week';
 
 // Cobra la ocurrencia de ESTE mes calendario de cada gasto programado cuyo
@@ -17,22 +17,20 @@ export class ChargeDueFixedExpensesUseCase {
 
   async execute(userId: string): Promise<void> {
     const today = todayDateOnly();
-    const [todayYear, todayMonth] = today.split('-').map(Number) as [number, number];
 
     const fixedExpenses = await this.fixedMonthlyExpenseRepository.findAllByUserId(userId);
     for (const expense of fixedExpenses) {
-      if (expense.dayOfMonth === null) continue;
-
-      const chargeDate = monthlyOccurrenceDate(todayYear, todayMonth, expense.dayOfMonth);
-      if (chargeDate > today) continue;
-
-      const isNewCharge = await this.fixedExpenseChargeRepository.createIfNotExists(
-        expense.id,
-        chargeDate,
-        expense.amount,
-      );
-      if (isNewCharge) {
-        await this.financeSettingsRepository.adjustWalletBalance(userId, -expense.amount);
+      const schedule = expense.schedule();
+      for (const chargeDate of autoDates(schedule, today)) {
+        const isNewCharge = await this.fixedExpenseChargeRepository.createIfNotExists(
+          expense.id,
+          chargeDate,
+          expense.amount,
+          settlesByMonth(schedule.frequency),
+        );
+        if (isNewCharge) {
+          await this.financeSettingsRepository.adjustWalletBalance(userId, -expense.amount);
+        }
       }
     }
   }

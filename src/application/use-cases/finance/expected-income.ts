@@ -32,6 +32,8 @@ export interface ExpectedIncomeResult {
   next: ExpectedIncome | null;
   // Currencies of the series still expected.
   currencies: string[];
+  // Every unconfirmed occurrence after today, soonest first.
+  upcoming: ExpectedIncome[];
 }
 
 export function incomeSeriesKey(name: string): string {
@@ -81,6 +83,7 @@ export function deriveExpectedIncome(
     );
   const pending: PendingIncome[] = [];
   const currencies = new Set<string>();
+  const later: ExpectedIncome[] = [];
   let next: ExpectedIncome | null = null;
   // A yearly income alone would stretch the horizon to months of commitments.
   let hasShortSeries = false;
@@ -111,10 +114,12 @@ export function deriveExpectedIncome(
     );
     if (due[0]) pending.push({ ...income(due[0]), laterPending: due.length - 1 });
 
+    later.push(...open.filter((date) => date > today).map(income));
     const upcoming = open.find((date) => date > today);
     if (upcoming && (!next || upcoming < next.date)) next = income(upcoming);
   }
 
   pending.sort((a, b) => a.date.localeCompare(b.date));
-  return { pending, next: hasShortSeries ? next : null, currencies: [...currencies] };
+  later.sort((a, b) => a.date.localeCompare(b.date));
+  return { pending, next: hasShortSeries ? next : null, currencies: [...currencies], upcoming: hasShortSeries ? later : [] };
 }

@@ -6,5 +6,6 @@ export interface FixedMonthlyExpenseRepository {
   findById(id: string): Promise<FixedMonthlyExpense | null>;
   findAllByUserId(userId: string): Promise<FixedMonthlyExpense[]>;
   deleteById(id: string): Promise<void>;
-  sumByUserId(userId: string): Promise<number>;
+  // False until the planner columns exist: only monthly automatic ones fit.
+  supportsSchedules(): Promise<boolean>;
 }

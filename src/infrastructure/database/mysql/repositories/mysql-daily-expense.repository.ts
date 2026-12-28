@@ -58,6 +58,14 @@ export class MysqlDailyExpenseRepository implements DailyExpenseRepository {
     return rows.map((row) => this.toEntity(row));
   }
 
+  async findRecentByUser(userId: string, limit: number): Promise<DailyExpense[]> {
+    const [rows] = await this.pool.query<DailyExpenseRow[]>(
+      'SELECT * FROM daily_expenses WHERE user_id = ? ORDER BY expense_date DESC, created_at DESC LIMIT ?',
+      [userId, limit],
+    );
+    return rows.map((row) => this.toEntity(row));
+  }
+
   async deleteById(id: string): Promise<void> {
     await this.pool.query('DELETE FROM daily_expenses WHERE id = ?', [id]);
   }

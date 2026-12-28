@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EXPENSE_FREQUENCIES } from '../../shared/utils/scheduled-expense';
 
 export const createDailyExpenseSchema = z.object({
   name: z.string().trim().min(1).max(150),
@@ -27,11 +28,26 @@ export const expenseTrendQuerySchema = z.object({
   months: z.coerce.number().int().min(1).max(12).optional(),
 });
 
+const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
+
+const scheduleFields = {
+  frequency: z.enum(EXPENSE_FREQUENCIES).optional(),
+  startDate: dateOnly.nullable().optional(),
+  endDate: dateOnly.nullable().optional(),
+  chargeMode: z.enum(['auto', 'manual']).optional(),
+};
+
+// A monthly one can be given by day; the rest need their first date.
 export const createFixedMonthlyExpenseSchema = z.object({
   name: z.string().trim().min(1).max(150),
   amount: z.number().positive(),
-  dayOfMonth: z.number().int().min(1).max(31),
+  dayOfMonth: z.number().int().min(1).max(31).nullable().optional(),
   description: z.string().trim().max(280).nullable().optional(),
+  ...scheduleFields,
+  occurrences: z.number().int().min(1).max(360).optional(),
+}).refine((value) => value.occurrences === undefined || !value.endDate, {
+  message: 'Use endDate or occurrences, not both',
+  path: ['occurrences'],
 });
 
 export const updateFixedMonthlyExpenseSchema = z.object({
@@ -39,4 +55,5 @@ export const updateFixedMonthlyExpenseSchema = z.object({
   amount: z.number().positive().optional(),
   dayOfMonth: z.number().int().min(1).max(31).nullable().optional(),
   description: z.string().trim().max(280).nullable().optional(),
+  ...scheduleFields,
 });

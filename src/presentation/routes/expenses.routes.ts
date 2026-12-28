@@ -95,6 +95,21 @@ export function expensesRoutes(
 
   /**
    * @openapi
+   * /api/expenses/daily/recent:
+   *   get:
+   *     tags: [Expenses]
+   *     summary: Conceptos usados recientemente, con su último monto y categoría
+   *     security: [{ bearerAuth: [] }]
+   *     responses:
+   *       200:
+   *         description: Hasta 30 conceptos distintos, del más reciente al más antiguo
+   *       401:
+   *         description: Access token faltante, inválido o expirado
+   */
+  router.get('/daily/recent', controller.listRecentConcepts);
+
+  /**
+   * @openapi
    * /api/expenses/daily:
    *   post:
    *     tags: [Expenses]

@@ -1,3 +1,4 @@
+import { DomainError } from '../../../../domain/errors/domain.error';
 import { randomUUID } from 'node:crypto';
 import { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { ActivityLog, ActivityLogDetail } from '../../../../domain/entities/activity-log.entity';
@@ -234,6 +235,44 @@ export class MysqlActivityLogRepository implements ActivityLogRepository {
     } finally {
       connection.release();
     }
+  }
+
+  // Adds one manual block to a day, inside the caller's transaction.
+  async appendManualTime(
+    connection: PoolConnection,
+    activityId: string,
+    logDate: string,
+    time: { start: string; end: string },
+  ): Promise<void> {
+    await connection.query('SELECT id FROM activities WHERE id = ? FOR UPDATE', [activityId]);
+    const [logs] = await connection.query<ActivityLogIdRow[]>(
+      'SELECT id FROM activity_logs WHERE activity_id = ? AND log_date = ? LIMIT 1',
+      [activityId, logDate],
+    );
+    let logId = logs[0]?.id;
+    let count = 0;
+    if (logId) {
+      const [rows] = await connection.query<RowDataPacket[]>(
+        "SELECT COUNT(*) AS total FROM activity_log_times WHERE activity_log_id = ? AND source = 'manual'",
+        [logId],
+      );
+      count = Number(rows[0]?.total ?? 0);
+    } else {
+      logId = randomUUID();
+      await connection.query('INSERT INTO activity_logs (id, activity_id, log_date, hours) VALUES (?, ?, ?, 0)', [
+        logId,
+        activityId,
+        logDate,
+      ]);
+    }
+    // The schedule editor cannot save more than this.
+    if (count >= 8) throw new DomainError('Ese día ya tiene 8 horarios: borra uno antes de detener el cronómetro');
+    await connection.query(
+      `INSERT INTO activity_log_times (id, activity_log_id, start_time, end_time, sort_order, source, source_routine_id)
+       VALUES (?, ?, ?, ?, ?, 'manual', NULL)`,
+      [randomUUID(), logId, time.start, time.end, count],
+    );
+    await this.recomputeHours(connection, logId);
   }
 
   private async writeTimes(

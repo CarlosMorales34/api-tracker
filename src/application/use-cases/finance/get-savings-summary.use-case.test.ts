@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FixedMonthlyExpense } from '../../../domain/entities/fixed-monthly-expense.entity';
 import { GetSavingsSummaryUseCase } from './get-savings-summary.use-case';
 
 beforeEach(() => {
@@ -11,7 +12,7 @@ const useCase = () =>
   new GetSavingsSummaryUseCase(
     { sumByUserTypeAndYear: async () => 10000 } as any,
     { sumByUserAndDateRange: async () => 1000 } as any,
-    { sumByUserId: async () => 500 } as any,
+    { findAllByUserId: async () => [FixedMonthlyExpense.fromPersistence({ id: 'rent', userId: 'u', name: 'Renta', amount: 500, dayOfMonth: 1, description: null })] } as any,
     { sumInterestByUserAndDateRange: async () => 0 } as any,
     { sumByUserAndDateRange: async (_u: string, from: string) => (from.startsWith('2025') ? 1200 : 0) } as any,
   );

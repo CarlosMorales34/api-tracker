@@ -44,6 +44,9 @@ phpMyAdmin). En producción la base no se llama igual que en local.
 | `041_workout_set_weights.sql` | `workout_exercises.set_weights` (peso por serie) |
 | `042_expense_categories.sql` | `expense_categories` y `daily_expenses.category_id` |
 | `043_card_installments.sql` | `credit_cards.cut_off_day`, `credit_card_installments`, `finance_income_dismissals` |
+| `044_routine_supersets.sql` | `workout_routine_exercises.superset_with_next` (biseries) |
+| `045_activity_timers.sql` | `activity_timers` (cronómetro de actividades) |
+| `046_payment_planner.sql` | `fixed_monthly_expenses.frequency`, `start_date`, `end_date`, `charge_mode`, `manual_since` (plan de pagos) |
 
 ### Exportar e importar datos
 

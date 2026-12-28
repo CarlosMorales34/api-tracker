@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { FixedMonthlyExpense } from '../../../domain/entities/fixed-monthly-expense.entity';
 import { GetFinanceWeekSummaryUseCase } from './get-finance-week-summary.use-case';
 import { MoneyEntry } from '../../../domain/entities/money-entry.entity';
 import { ChargeDueFixedExpensesUseCase } from '../expenses/charge-due-fixed-expenses.use-case';
@@ -41,7 +42,8 @@ function makeUseCase(
     sumByUserAndWeek: vi.fn().mockResolvedValue(0),
   } as any;
   const dailyExpenseRepository = { sumByUserAndDateRange: vi.fn().mockResolvedValue(0) } as any;
-  const fixedMonthlyExpenseRepository = { findAllByUserId: vi.fn().mockResolvedValue(data.fixed ?? []) } as any;
+  const fixed = (data.fixed ?? []).map((row) => FixedMonthlyExpense.fromPersistence({ id: row.id, userId: 'u', name: 'Renta', amount: row.amount, dayOfMonth: row.dayOfMonth, description: null }));
+  const fixedMonthlyExpenseRepository = { findAllByUserId: vi.fn().mockResolvedValue(fixed) } as any;
   const fixedExpenseChargeRepository = { createIfNotExists: vi.fn() } as any;
 
   return new GetFinanceWeekSummaryUseCase(

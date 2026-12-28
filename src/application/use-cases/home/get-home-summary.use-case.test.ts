@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FixedMonthlyExpense } from '../../../domain/entities/fixed-monthly-expense.entity';
 import { GetSavingsSummaryUseCase } from '../finance/get-savings-summary.use-case';
 import { GetHomeSummaryUseCase } from './get-home-summary.use-case';
 
@@ -35,7 +36,10 @@ function makeUseCases({ income = [], daily = [], fixed = [], interest = [] }: Da
     sumByUserAndDateRange: async (_user: string, from: string, to: string) => total(daily, (d) => d >= from && d <= to),
   } as any;
   const fixedMonthlyExpenseRepository = {
-    sumByUserId: async () => fixed.reduce((sum, amount) => sum + amount, 0),
+    findAllByUserId: async () =>
+      fixed.map((amount, index) =>
+        FixedMonthlyExpense.fromPersistence({ id: `fixed-${index}`, userId: 'u', name: 'Renta', amount: amount, dayOfMonth: 1, description: null }),
+      ),
   } as any;
   const debtPaymentRepository = {
     sumInterestByUserAndDateRange: async (_user: string, from: string, to: string) =>

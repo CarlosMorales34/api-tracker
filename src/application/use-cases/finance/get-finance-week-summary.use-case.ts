@@ -7,8 +7,10 @@ import { FinanceSavingsRepository } from '../../../domain/repositories/finance-s
 import { DailyExpenseRepository } from '../../../domain/repositories/daily-expense.repository';
 import { FixedMonthlyExpenseRepository } from '../../../domain/repositories/fixed-monthly-expense.repository';
 import { ChargeDueFixedExpensesUseCase } from '../expenses/charge-due-fixed-expenses.use-case';
-import { monthlyOccurrenceDate, netWorth, round2, weeklyBalance } from '../../../shared/utils/finance-calculations';
+import { netWorth, round2, weeklyBalance } from '../../../shared/utils/finance-calculations';
 import { addDaysUTC, formatDateOnly, parseDateOnly } from '../../../shared/utils/week';
+import { chargeFor, countedAmount, occurrencesBetween } from '../../../shared/utils/scheduled-expense';
+import { FixedExpenseChargeRepository } from '../../../domain/repositories/fixed-expense-charge.repository';
 
 type MoneyEntryJSON = ReturnType<MoneyEntry['toJSON']>;
 
@@ -46,6 +48,7 @@ export class GetFinanceWeekSummaryUseCase {
     private readonly dailyExpenseRepository: DailyExpenseRepository,
     private readonly fixedMonthlyExpenseRepository: FixedMonthlyExpenseRepository,
     private readonly chargeDueFixedExpenses: ChargeDueFixedExpensesUseCase,
+    private readonly charges?: Pick<FixedExpenseChargeRepository, 'findByUser'>,
   ) {}
 
   async execute(userId: string, weekStartDate: string): Promise<FinanceWeekSummary> {
@@ -102,19 +105,18 @@ export class GetFinanceWeekSummaryUseCase {
   // Total de gastos programados que caen en la semana mostrada (incluye
   // días futuros dentro de esa semana) -- puramente informativo, no cobra.
   private async sumFixedExpensesInWeek(userId: string, weekStartDate: string): Promise<number> {
-    const weekStart = parseDateOnly(weekStartDate);
-    const weekDates = Array.from({ length: 7 }, (_, i) => formatDateOnly(addDaysUTC(weekStart, i)));
-    const fallsInWeek = (dayOfMonth: number) =>
-      weekDates.some((date) => {
-        const [year, month] = date.split('-').map(Number) as [number, number];
-        return monthlyOccurrenceDate(year, month, dayOfMonth) === date;
-      });
-
-    const fixedExpenses = await this.fixedMonthlyExpenseRepository.findAllByUserId(userId);
+    const weekEnd = formatDateOnly(addDaysUTC(parseDateOnly(weekStartDate), 6));
+    const [fixedExpenses, charges] = await Promise.all([
+      this.fixedMonthlyExpenseRepository.findAllByUserId(userId),
+      this.charges?.findByUser(userId) ?? [],
+    ]);
     return sum(
-      fixedExpenses
-        .filter((expense) => expense.dayOfMonth !== null && fallsInWeek(expense.dayOfMonth))
-        .map((expense) => expense.amount),
+      fixedExpenses.flatMap((expense) => {
+        const schedule = expense.schedule();
+        return occurrencesBetween(schedule, weekStartDate, weekEnd).map(
+          (date) => countedAmount(schedule, chargeFor(schedule, date, charges)),
+        );
+      }),
     );
   }
 }

@@ -5,6 +5,7 @@ import { FixedMonthlyExpenseRepository } from '../../../domain/repositories/fixe
 import { MoneyEntryRepository } from '../../../domain/repositories/money-entry.repository';
 import { accumulatedSavings, round2 } from '../../../shared/utils/finance-calculations';
 import { todayDateOnly } from '../../../shared/utils/week';
+import { monthTotal } from '../../../shared/utils/scheduled-expense';
 
 export interface SavingsSummary {
   year: number;
@@ -17,8 +18,8 @@ export interface SavingsSummary {
   thisMonth: number;
 }
 
-// Gastos fijos: no se guarda "desde cuándo" existe cada uno. El año en curso
-// usa el total ACTUAL por cada mes transcurrido (aproximación); un año pasado
+// Gastos programados: el año en curso suma las fechas de cada mes según su
+// calendario (uno sin primera fecha cuenta todos los meses); un año pasado
 // sólo resta lo que de verdad se cobró entonces (fixed_expense_charges).
 export interface CashFlow {
   income: number;
@@ -32,7 +33,8 @@ export class GetSavingsSummaryUseCase {
     private readonly dailyExpenseRepository: DailyExpenseRepository,
     private readonly fixedMonthlyExpenseRepository: FixedMonthlyExpenseRepository,
     private readonly debtPaymentRepository: FinanceDebtPaymentRepository,
-    private readonly fixedExpenseChargeLedger?: Pick<FixedExpenseChargeLedger, 'sumByUserAndDateRange'>,
+    private readonly fixedExpenseChargeLedger?: Pick<FixedExpenseChargeLedger, 'sumByUserAndDateRange'> &
+      Partial<Pick<FixedExpenseChargeLedger, 'findByUser'>>,
   ) {}
 
   async execute(userId: string, year: number): Promise<SavingsSummary> {
@@ -63,11 +65,21 @@ export class GetSavingsSummaryUseCase {
       this.dailyExpenseRepository.sumByUserAndDateRange(userId, `${year}-01-01`, yearEnd),
       year < todayYear
         ? (this.fixedExpenseChargeLedger?.sumByUserAndDateRange(userId, `${year}-01-01`, yearEnd) ?? 0)
-        : this.fixedMonthlyExpenseRepository.sumByUserId(userId).then((total) => total * monthsElapsed),
+        : this.scheduledTotal(userId, year, Array.from({ length: monthsElapsed }, (_, index) => index + 1)),
       this.debtPaymentRepository.sumInterestByUserAndDateRange(userId, `${year}-01-01`, yearEnd),
     ]);
 
     return { income, expense: round2(dailyExpense + fixedTotal + interest) };
+  }
+
+  // Scheduled expenses of those months, by their own dates and frequency.
+  private async scheduledTotal(userId: string, year: number, months: number[]): Promise<number> {
+    const [expenses, charges] = await Promise.all([
+      this.fixedMonthlyExpenseRepository.findAllByUserId(userId),
+      this.fixedExpenseChargeLedger?.findByUser?.(userId) ?? [],
+    ]);
+    const schedules = expenses.map((expense) => expense.schedule());
+    return round2(months.reduce((total, month) => total + monthTotal(schedules, charges, year, month), 0));
   }
 
   async currentMonthFlow(userId: string): Promise<CashFlow> {
@@ -77,7 +89,7 @@ export class GetSavingsSummaryUseCase {
     const [income, dailyExpense, fixedMonthlyTotal, interest] = await Promise.all([
       this.moneyEntryRepository.sumByUserTypeAndMonth(userId, 'income', year, month),
       this.dailyExpenseRepository.sumByUserAndMonth(userId, year, month),
-      this.fixedMonthlyExpenseRepository.sumByUserId(userId),
+      this.scheduledTotal(userId, year, [month]),
       this.debtPaymentRepository.sumInterestByUserAndDateRange(userId, `${today.slice(0, 7)}-01`, today),
     ]);
 

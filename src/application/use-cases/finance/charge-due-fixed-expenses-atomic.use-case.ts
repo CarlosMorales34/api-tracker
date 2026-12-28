@@ -1,7 +1,7 @@
 import { FinanceSettingsRepository } from '../../../domain/repositories/finance-settings.repository';
 import { FixedExpenseChargeLedger } from '../../../domain/repositories/fixed-expense-charge.repository';
 import { FixedMonthlyExpenseRepository } from '../../../domain/repositories/fixed-monthly-expense.repository';
-import { monthlyOccurrenceDate } from '../../../shared/utils/finance-calculations';
+import { autoDates, settlesByMonth } from '../../../shared/utils/scheduled-expense';
 import { todayDateOnly } from '../../../shared/utils/week';
 import { ChargeDueFixedExpensesUseCase } from '../expenses/charge-due-fixed-expenses.use-case';
 
@@ -19,13 +19,12 @@ export class AtomicChargeDueFixedExpensesUseCase extends ChargeDueFixedExpensesU
 
   override async execute(userId: string): Promise<void> {
     const today = todayDateOnly();
-    const [year, month] = today.split('-').map(Number) as [number, number];
 
     for (const expense of await this.expenses.findAllByUserId(userId)) {
-      if (expense.dayOfMonth === null) continue;
-      const chargeDate = monthlyOccurrenceDate(year, month, expense.dayOfMonth);
-      if (chargeDate > today) continue;
-      await this.ledger.chargeAndDebit(userId, expense.id, chargeDate, expense.amount);
+      const schedule = expense.schedule();
+      for (const chargeDate of autoDates(schedule, today)) {
+        await this.ledger.chargeAndDebit(userId, expense.id, chargeDate, expense.amount, settlesByMonth(schedule.frequency));
+      }
     }
   }
 }

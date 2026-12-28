@@ -5,6 +5,7 @@ export interface WorkoutRoutineExerciseDto {
   targetReps: number;
   suggestedWeight: number | null;
   isBodyweight?: boolean;
+  supersetWithNext?: boolean;
 }
 
 export interface CreateWorkoutRoutineDto {

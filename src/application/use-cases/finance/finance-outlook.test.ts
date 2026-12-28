@@ -86,6 +86,32 @@ describe('GetFinanceOutlookUseCase', () => {
     });
   });
 
+  it('subtracts an overdue manual payment until it is paid or skipped', async () => {
+    const rent = FixedMonthlyExpense.fromPersistence({
+      id: 'rent', userId: 'u', name: 'rent', amount: 3000, dayOfMonth: 1, description: null,
+      frequency: 'monthly', startDate: '2026-12-01', chargeMode: 'manual',
+    });
+
+    const pending = await outlook({ fixed: [rent] });
+    expect(pending.commitments).toMatchObject([{ id: 'rent', date: '2026-12-01', amount: 3000 }]);
+    expect(pending.available).toBe(2000);
+
+    expect((await outlook({ fixed: [rent], charged: ['rent:2026-12'] })).available).toBe(5000);
+  });
+
+  it('owes an expense switched to manual only from the month of the switch', async () => {
+    const switched = (startDate: string | null, manualSince: string) =>
+      FixedMonthlyExpense.fromPersistence({
+        id: 'rent', userId: 'u', name: 'rent', amount: 100, dayOfMonth: 5, description: null,
+        startDate, chargeMode: 'manual', manualSince,
+      });
+    const due = async (expense: FixedMonthlyExpense) => (await outlook({ fixed: [expense] })).commitments.map((c) => c.date);
+
+    // Months before the switch are not owed; months after it are.
+    expect(await due(switched('2026-06-10', '2026-12-01'))).toEqual(['2026-12-05']);
+    expect(await due(switched(null, '2026-11-02'))).toEqual(['2026-11-05', '2026-12-05']);
+  });
+
   it('a commitment due on the income day is not before it', async () => {
     const result = await outlook({ fixed: [fixed('rent', 3000, 31)] });
 

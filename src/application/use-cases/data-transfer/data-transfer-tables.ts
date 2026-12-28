@@ -1,3 +1,4 @@
+import { EXPENSE_FREQUENCIES } from '../../../shared/utils/scheduled-expense';
 import { RowScope } from '../../../domain/repositories/data-transfer.repository';
 
 // The whitelist of what an export holds and an import may write. A table or
@@ -47,6 +48,7 @@ export interface TableSpec {
 export const EXCLUDED_TABLES: Record<string, string> = {
   users: 'the account and its credentials',
   idempotency_keys: 'request cache, holds response bodies and keys',
+  activity_timers: 'running stopwatch, only meaningful while it runs',
 };
 export const EXCLUDED_COLUMNS: string[] = [];
 
@@ -224,7 +226,19 @@ export const DATA_TABLES: TableSpec[] = [
   { name: 'monthly_budgets', keys: [['year', 'month']], columns: { id, year: usmallint, month: utinyint, amount: money, currency: optional(str(3)), ...timestamps } },
   {
     name: 'fixed_monthly_expenses',
-    columns: { id, name: str(150), amount: smallMoney, day_of_month: nullable(tinyint), description: nullable(str(280)), ...timestamps },
+    columns: {
+      id,
+      name: str(150),
+      amount: smallMoney,
+      day_of_month: nullable(tinyint),
+      description: nullable(str(280)),
+      ...timestamps,
+      frequency: optional(oneOf(...EXPENSE_FREQUENCIES)),
+      start_date: nullable(date),
+      end_date: nullable(date),
+      charge_mode: optional(oneOf('auto', 'manual')),
+      manual_since: nullable(date),
+    },
   },
   {
     name: 'fixed_expense_charges',
@@ -324,6 +338,7 @@ export const DATA_TABLES: TableSpec[] = [
       is_bodyweight: optional(bool),
       sort_order: optional(usmallint),
       exercise_id: optionalRef('exercise_catalog'),
+      superset_with_next: optional(bool),
     },
   },
   {

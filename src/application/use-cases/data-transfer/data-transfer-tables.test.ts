@@ -26,7 +26,8 @@ function readSchema() {
         foreignKeys.push({ table, column: fk[1]!, target: fk[2]! });
       }
     }
-    for (const match of sql.matchAll(/ALTER TABLE (\w+)([^;']*)/g)) {
+    // An ALTER kept in a quoted string writes its own quotes twice.
+    for (const match of sql.matchAll(/ALTER TABLE (\w+)((?:[^;']|''[^']*'')*)/g)) {
       const [, table, body] = match as unknown as [string, string, string];
       const columns = tables.get(table)!;
       for (const added of body.matchAll(/ADD COLUMN (?:IF NOT EXISTS )?(\w+)/g)) columns.add(added[1]!);

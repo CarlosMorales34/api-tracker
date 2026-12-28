@@ -9,6 +9,8 @@ export interface WorkoutRoutineExerciseProps {
   // peso absoluto si es false. Ver WorkoutExerciseProps.
   suggestedWeight: number | null;
   isBodyweight: boolean;
+  // Superset: rest comes after the next exercise too.
+  supersetWithNext?: boolean;
   sortOrder: number;
 }
 
@@ -52,6 +54,7 @@ export class WorkoutRoutineExercise {
       targetReps: this.props.targetReps,
       suggestedWeight: this.props.suggestedWeight,
       isBodyweight: this.props.isBodyweight,
+      supersetWithNext: this.props.supersetWithNext ?? false,
     };
   }
 }

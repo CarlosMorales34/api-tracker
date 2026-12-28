@@ -2,6 +2,8 @@ import { DailyExpenseRepository } from '../../../domain/repositories/daily-expen
 import { FixedMonthlyExpenseRepository } from '../../../domain/repositories/fixed-monthly-expense.repository';
 import { MonthlyBudgetRepository } from '../../../domain/repositories/monthly-budget.repository';
 import { budgetPercentUsed, budgetRemaining } from '../../../shared/utils/finance-calculations';
+import { monthTotal } from '../../../shared/utils/scheduled-expense';
+import { FixedExpenseChargeRepository } from '../../../domain/repositories/fixed-expense-charge.repository';
 
 export interface MonthlyBudgetSummary {
   year: number;
@@ -23,14 +25,17 @@ export class GetMonthlyBudgetUseCase {
     private readonly monthlyBudgetRepository: MonthlyBudgetRepository,
     private readonly dailyExpenseRepository: DailyExpenseRepository,
     private readonly fixedMonthlyExpenseRepository: FixedMonthlyExpenseRepository,
+    private readonly charges?: Pick<FixedExpenseChargeRepository, 'findByUser'>,
   ) {}
 
   async execute(userId: string, year: number, month: number): Promise<MonthlyBudgetSummary> {
-    const [budget, monthDailyTotal, fixedTotal] = await Promise.all([
+    const [budget, monthDailyTotal, fixedExpenses, charges] = await Promise.all([
       this.monthlyBudgetRepository.findByUserYearMonth(userId, year, month),
       this.dailyExpenseRepository.sumByUserAndMonth(userId, year, month),
-      this.fixedMonthlyExpenseRepository.sumByUserId(userId),
+      this.fixedMonthlyExpenseRepository.findAllByUserId(userId),
+      this.charges?.findByUser(userId) ?? [],
     ]);
+    const fixedTotal = monthTotal(fixedExpenses.map((expense) => expense.schedule()), charges, year, month);
     const monthExpenseTotal = monthDailyTotal + fixedTotal;
 
     return {

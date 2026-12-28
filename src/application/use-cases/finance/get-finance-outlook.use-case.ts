@@ -15,6 +15,7 @@ import {
   unpaidInstallmentsCents,
 } from '../../../shared/utils/finance-calculations';
 import { addDaysUTC, formatDateOnly, parseDateOnly, todayDateOnly } from '../../../shared/utils/week';
+import { occurrencesBetween, settlesByMonth, manualBoundary } from '../../../shared/utils/scheduled-expense';
 import { ChargeDueFixedExpensesUseCase } from '../expenses/charge-due-fixed-expenses.use-case';
 import { deriveExpectedIncome, ExpectedIncome, PendingIncome } from './expected-income';
 
@@ -23,6 +24,7 @@ export interface Commitment {
   id: string;
   name: string;
   amount: number;
+  // Before today when a manual payment is overdue.
   date: string;
   // Part of a card commitment that is months-without-interest installments.
   installmentsAmount?: number;
@@ -60,7 +62,7 @@ const UNAVAILABLE: FinanceOutlook = {
 // holds the months-without-interest purchases, so of those only the unpaid
 // installments due before that income count, and the rest of the balance counts
 // if the card's due day falls before it. Never more than what is owed.
-function cardCommitment(card: CreditCard, plans: CardInstallmentPlan[], today: string, nextIncome: string): Commitment | null {
+export function cardCommitment(card: CreditCard, plans: CardInstallmentPlan[], today: string, nextIncome: string): Commitment | null {
   const dueDate = nextMonthlyDate(card.dueDay, today);
   let remaining = 0;
   let installments = 0;
@@ -123,20 +125,24 @@ export class GetFinanceOutlookUseCase {
       missing.push(`Una sola moneda: tienes ingresos recurrentes en una moneda distinta a ${settings.currency}.`);
     }
     for (const expense of fixedExpenses) {
-      if (expense.dayOfMonth === null) missing.push(`El día de cobro del gasto programado "${expense.name}".`);
+      if (expense.frequency === 'monthly' && expense.dayOfMonth === null) {
+        missing.push(`El día de cobro del gasto programado "${expense.name}".`);
+      }
     }
 
     const commitments: Commitment[] = [];
     if (next) {
       for (const expense of fixedExpenses) {
-        if (expense.dayOfMonth === null) continue;
-        for (
-          let date = nextMonthlyDate(expense.dayOfMonth, today);
-          date < next.date;
-          date = nextMonthlyDate(expense.dayOfMonth, formatDateOnly(addDaysUTC(parseDateOnly(date), 1)))
-        ) {
-          if (await this.fixedExpenseChargeRepository.hasChargeInMonth(expense.id, date)) continue;
-          commitments.push({ type: 'fixed_expense', id: expense.id, name: expense.name, amount: expense.amount, date });
+        const schedule = expense.schedule();
+        // Manual ones count from their boundary, so the overdue ones too.
+        const from = schedule.chargeMode === 'manual' ? (manualBoundary(schedule) ?? today) : today;
+        for (const date of occurrencesBetween(schedule, from, formatDateOnly(addDaysUTC(parseDateOnly(next.date), -1)))) {
+          const settled = settlesByMonth(schedule.frequency)
+            ? await this.fixedExpenseChargeRepository.hasChargeInMonth(expense.id, date)
+            : await this.fixedExpenseChargeRepository.hasChargeOn(expense.id, date);
+          if (!settled) {
+            commitments.push({ type: 'fixed_expense', id: expense.id, name: expense.name, amount: expense.amount, date });
+          }
         }
       }
       for (const card of cards) {

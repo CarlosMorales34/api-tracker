@@ -7,6 +7,7 @@ const workoutRoutineExerciseSchema = z.object({
   targetReps: z.number().int().min(1).max(100),
   suggestedWeight: z.number().nonnegative().nullable(),
   isBodyweight: z.boolean().optional().default(false),
+  supersetWithNext: z.boolean().optional().default(false),
 });
 
 export const createWorkoutRoutineSchema = z.object({

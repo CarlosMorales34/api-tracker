@@ -23,6 +23,7 @@ export class CreateWorkoutRoutineUseCase {
         targetReps: ex.targetReps,
         suggestedWeight: ex.suggestedWeight,
         isBodyweight: ex.isBodyweight ?? false,
+        supersetWithNext: ex.supersetWithNext ?? false,
       })),
     });
   }

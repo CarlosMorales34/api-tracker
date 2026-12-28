@@ -7,6 +7,7 @@ import { ListFixedExpensesUseCase } from '../../application/use-cases/expenses/l
 import { CreateFixedExpenseUseCase } from '../../application/use-cases/expenses/create-fixed-expense.use-case';
 import { UpdateFixedExpenseUseCase } from '../../application/use-cases/expenses/update-fixed-expense.use-case';
 import { DeleteFixedExpenseUseCase } from '../../application/use-cases/expenses/delete-fixed-expense.use-case';
+import { ListRecentExpenseConceptsUseCase } from '../../application/use-cases/expenses/list-recent-expense-concepts.use-case';
 import { GetExpensesSummaryUseCase } from '../../application/use-cases/expenses/get-expenses-summary.use-case';
 import { isValidDateOnly } from '../../shared/utils/week';
 import { ExpenseCategoriesController } from './expenses-categories.controller';
@@ -22,6 +23,7 @@ export class ExpensesController {
     private readonly updateFixedExpenseUseCase: UpdateFixedExpenseUseCase,
     private readonly deleteFixedExpenseUseCase: DeleteFixedExpenseUseCase,
     private readonly getExpensesSummaryUseCase: GetExpensesSummaryUseCase,
+    private readonly listRecentExpenseConceptsUseCase: ListRecentExpenseConceptsUseCase,
     readonly categories: ExpenseCategoriesController,
   ) {}
 
@@ -34,6 +36,10 @@ export class ExpensesController {
 
     const expenses = await this.listDailyExpensesUseCase.execute(req.user!.id, date);
     res.status(200).json(expenses.map((expense) => expense.toJSON()));
+  };
+
+  listRecentConcepts = async (req: Request, res: Response): Promise<void> => {
+    res.status(200).json(await this.listRecentExpenseConceptsUseCase.execute(req.user!.id));
   };
 
   createDaily = async (req: Request, res: Response): Promise<void> => {

@@ -27,6 +27,10 @@ import { metricRoutes } from './metric.routes';
 import { metricEntryRoutes } from './metric-entry.routes';
 import { activityCategoryRoutes } from './activity-category.routes';
 import { activityRoutes } from './activity.routes';
+import { activityTimerRoutes } from './activity-timer.routes';
+import { paymentPlanRoutes } from './payment-plan.routes';
+import { PaymentPlanController } from '../controllers/payment-plan.controller';
+import { ActivityTimerController } from '../controllers/activity-timer.controller';
 import { fixedRoutineRoutes } from './fixed-routine.routes';
 import { activityLogRoutes } from './activity-log.routes';
 import { financeRoutes } from './finance.routes';
@@ -50,6 +54,8 @@ export interface ApiRoutesDeps {
   metricEntryController: MetricEntryController;
   activityCategoryController: ActivityCategoryController;
   activityController: ActivityController;
+  activityTimerController: ActivityTimerController;
+  paymentPlanController: PaymentPlanController;
   activitySuggestionController: ActivitySuggestionController;
   fixedRoutineController: FixedRoutineController;
   activityLogController: ActivityLogController;
@@ -97,7 +103,9 @@ export function apiRoutes(deps: ApiRoutesDeps): Router {
     '/fixed-routines',
     fixedRoutineRoutes(deps.fixedRoutineController, deps.authenticateMiddleware, deps.idempotencyRepository),
   );
+  router.use('/payment-plan', paymentPlanRoutes(deps.paymentPlanController, deps.authenticateMiddleware));
   router.use('/activity-logs', activityLogRoutes(deps.activityLogController, deps.authenticateMiddleware));
+  router.use('/activity-timer', activityTimerRoutes(deps.activityTimerController, deps.authenticateMiddleware));
   router.use(
     '/activity-suggestions',
     activitySuggestionRoutes(deps.activitySuggestionController, deps.authenticateMiddleware),
