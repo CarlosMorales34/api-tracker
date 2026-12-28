@@ -1,3 +1,5 @@
+import type { MuscleGroup } from '../../shared/utils/muscle-groups';
+
 export interface AnalyticsRoutineTimeEntry {
   routineId: string;
   routineName: string;
@@ -39,6 +41,11 @@ export interface AnalyticsActivityTotal {
   activeDays: number;
 }
 
+export interface AnalyticsDailyActivityHours {
+  logDate: string;
+  totalHours: number;
+}
+
 export interface AnalyticsWorkoutSession {
   workoutId: string;
   workoutDate: string;
@@ -47,6 +54,13 @@ export interface AnalyticsWorkoutSession {
   totalSets: number;
   totalReps: number;
   totalVolume: number;
+}
+
+export interface AnalyticsMuscleSets {
+  workoutDate: string;
+  // null = the exercise is not classified.
+  muscleGroup: MuscleGroup | null;
+  sets: number;
 }
 
 export interface AnalyticsExerciseTotal {
@@ -79,8 +93,14 @@ export interface PersonalAnalyticsRepository {
   findActivityTimes(userId: string, from: string, to: string): Promise<AnalyticsActivityTimeEntry[]>;
   findCategoryTotals(userId: string, from: string, to: string): Promise<AnalyticsCategoryTotal[]>;
   findActivityTotals(userId: string, from: string, to: string): Promise<AnalyticsActivityTotal[]>;
+  // Only dates with hours; manual durations count, as in the category totals.
+  findDailyActivityHours(userId: string, from: string, to: string): Promise<AnalyticsDailyActivityHours[]>;
   findWorkoutSessions(userId: string, from: string, to: string): Promise<AnalyticsWorkoutSession[]>;
   findExerciseTotals(userId: string, from: string, to: string): Promise<AnalyticsExerciseTotal[]>;
   findBodyMeasurements(userId: string, from: string, to: string): Promise<AnalyticsBodyMeasurementPoint[]>;
   findActiveBodyGoal(userId: string): Promise<AnalyticsBodyGoalSnapshot | null>;
+  // One entry per logged exercise; null while exercises cannot be classified.
+  findMuscleSets(userId: string, from: string, to: string): Promise<AnalyticsMuscleSets[] | null>;
+  // Distinct currencies of the income of those weeks. Empty = no income recorded.
+  findIncomeCurrencies(userId: string, from: string, to: string): Promise<(string | null)[]>;
 }

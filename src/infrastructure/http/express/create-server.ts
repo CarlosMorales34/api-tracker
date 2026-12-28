@@ -157,6 +157,7 @@ import { GetWeeklyLogWeekUseCase } from '../../../application/use-cases/weekly-l
 import { GetWeeklyTrendUseCase } from '../../../application/use-cases/weekly-log/get-weekly-trend.use-case';
 import { GetHomeSummaryUseCase } from '../../../application/use-cases/home/get-home-summary.use-case';
 import { GetPersonalAnalyticsSummaryUseCase } from '../../../application/use-cases/analytics/get-personal-analytics-summary.use-case';
+import { GetMoneyAnalyticsUseCase } from '../../../application/use-cases/analytics/get-money-analytics.use-case';
 import { CreateWorkoutUseCase } from '../../../application/use-cases/workout/create-workout.use-case';
 import { UpdateWorkoutUseCase } from '../../../application/use-cases/workout/update-workout.use-case';
 import { CreateWorkoutRoutineUseCase } from '../../../application/use-cases/workout-routine/create-workout-routine.use-case';
@@ -280,7 +281,6 @@ export function createServer(pool: Pool): Express {
   const getBodyProgressSummaryUseCase = new GetBodyProgressSummaryUseCase(bodyMeasurementRepository, bodyGoalRepository);
   const setBodyGoalUseCase = new SetBodyGoalUseCase(bodyGoalRepository);
   const getBodyGoalHistoryUseCase = new GetBodyGoalHistoryUseCase(bodyGoalRepository);
-  const getPersonalAnalyticsSummaryUseCase = new GetPersonalAnalyticsSummaryUseCase(personalAnalyticsRepository);
 
   const createMetricUseCase = new CreateMetricUseCase(metricRepository);
   const listMetricsUseCase = new ListMetricsUseCase(metricRepository);
@@ -462,6 +462,23 @@ export function createServer(pool: Pool): Express {
   const createFixedExpenseUseCase = new CreateFixedExpenseUseCase(fixedMonthlyExpenseRepository);
   const updateFixedExpenseUseCase = new UpdateFixedExpenseUseCase(fixedMonthlyExpenseRepository, fixedExpenseChargeRepository);
   const deleteFixedExpenseUseCase = new DeleteFixedExpenseUseCase(fixedMonthlyExpenseRepository);
+  // Read-only: it gets no charging use case.
+  const getPersonalAnalyticsSummaryUseCase = new GetPersonalAnalyticsSummaryUseCase(
+    personalAnalyticsRepository,
+    activityGoalRepository,
+    activityLogRepository,
+    userTrainingSettingsRepository,
+    new GetMoneyAnalyticsUseCase(
+      moneyEntryRepository,
+      dailyExpenseRepository,
+      fixedMonthlyExpenseRepository,
+      financeSettingsRepository,
+      fixedExpenseChargeRepository,
+      expenseCategoryRepository,
+      userModuleSettingsRepository,
+      personalAnalyticsRepository,
+    ),
+  );
   const getExpensesSummaryUseCase = new GetExpensesSummaryUseCase(
     moneyEntryRepository,
     dailyExpenseRepository,

@@ -1,4 +1,7 @@
+import { ActivityGoalRepository } from '../../../domain/repositories/activity-goal.repository';
+import { ActivityLogRepository } from '../../../domain/repositories/activity-log.repository';
 import { PersonalAnalyticsRepository } from '../../../domain/repositories/personal-analytics.repository';
+import { UserTrainingSettingsRepository } from '../../../domain/repositories/user-training-settings.repository';
 import {
   average,
   averageClockDeviation,
@@ -12,7 +15,9 @@ import {
   principalSleepEntries,
 } from '../../../shared/utils/analytics-calculations';
 import { circularMeanMinutes, unwrapAroundReference } from '../../../shared/utils/activity-pattern-calculations';
-import { addDaysUTC, formatDateOnly, parseDateOnly, todayDateOnly } from '../../../shared/utils/week';
+import { addDaysUTC, formatDateOnly, getWeekRange, getWeekStart, parseDateOnly, todayDateOnly } from '../../../shared/utils/week';
+import { MUSCLE_GROUPS, MuscleGroup } from '../../../shared/utils/muscle-groups';
+import type { GetMoneyAnalyticsUseCase, MoneyAnalytics } from './get-money-analytics.use-case';
 
 type Severity = 'info' | 'warning' | 'positive';
 
@@ -59,6 +64,8 @@ export interface PersonalAnalyticsSummary {
   activities: {
     hasData: boolean;
     totalHours: number;
+    recordedDays: number;
+    averageDayHours: number | null;
     categories: {
       categoryId: string;
       name: string;
@@ -108,6 +115,8 @@ export interface PersonalAnalyticsSummary {
       totalReps: number;
       totalVolume: number;
     }[];
+    // Null while exercises cannot be classified. Only weeks and groups with sets.
+    muscleSets: { week: string; complete: boolean; groups: { group: MuscleGroup | null; sets: number }[] }[] | null;
   };
   body: {
     hasData: boolean;
@@ -129,6 +138,9 @@ export interface PersonalAnalyticsSummary {
     activityHours: number | null;
     workoutMinutes: number | null;
     weightKg: number | null;
+    // Null when the date has none; a workout without a duration still counts here.
+    workoutSessions: number | null;
+    labeledHours: number | null;
   }[];
   dataQuality: {
     warnings: AnalyticsInsight[];
@@ -140,12 +152,44 @@ export interface PersonalAnalyticsSummary {
     sleepAverageHours: number | null;
     sleepChangeHours: number | null;
     bedtimeDispersionChangeMinutes: number | null;
+    // Recorded dates an average needs in each period before it is compared.
+    minSamples: number;
+    workDays: number;
+    workAverageDayHours: number | null;
+    workChangeHours: number | null;
+    activityDays: number;
+    activityAverageDayHours: number | null;
+    activityChangeHours: number | null;
+    trainingDays: number;
+    trainingDaysChange: number | null;
+    weightKg: number | null;
+    weightChangeKg: number | null;
   };
+  goals: {
+    // The Saturday-to-Friday week that contains the last date of the range.
+    week: { from: string; to: string };
+    activities: {
+      activityId: string;
+      name: string;
+      weeklyHours: number;
+      restDays: number[];
+      days: { date: string; hours: number }[];
+    }[];
+    training: { targetDays: number; restWeekdays: number[]; dates: string[] } | null;
+  };
+  // The month of the last date of the range; null without the finance module.
+  money: MoneyAnalytics | null;
   insights: AnalyticsInsight[];
 }
 
 export class GetPersonalAnalyticsSummaryUseCase {
-  constructor(private readonly analyticsRepository: PersonalAnalyticsRepository) {}
+  constructor(
+    private readonly analyticsRepository: PersonalAnalyticsRepository,
+    private readonly activityGoalRepository: ActivityGoalRepository,
+    private readonly activityLogRepository: ActivityLogRepository,
+    private readonly userTrainingSettingsRepository: UserTrainingSettingsRepository,
+    private readonly moneyAnalytics: Pick<GetMoneyAnalyticsUseCase, 'execute'>,
+  ) {}
 
   async execute(userId: string, input: { from?: string; to?: string } = {}): Promise<PersonalAnalyticsSummary> {
     const today = todayDateOnly();
@@ -154,6 +198,9 @@ export class GetPersonalAnalyticsSummaryUseCase {
     const days = Math.max(1, Math.round((parseDateOnly(to).getTime() - parseDateOnly(from).getTime()) / 86400000) + 1);
     const previousTo = formatDateOnly(addDaysUTC(parseDateOnly(from), -1));
     const previousFrom = formatDateOnly(addDaysUTC(parseDateOnly(from), -days));
+    const currentWeek = getWeekRange(parseDateOnly(to));
+    const weekFrom = formatDateOnly(currentWeek.start);
+    const weekTo = formatDateOnly(currentWeek.end);
 
     const [
       routineTimes,
@@ -165,6 +212,16 @@ export class GetPersonalAnalyticsSummaryUseCase {
       bodyMeasurements,
       bodyGoal,
       previousRoutineTimes,
+      previousActivityTimes,
+      previousWorkoutSessions,
+      dailyActivityHours,
+      previousDailyActivityHours,
+      activityGoals,
+      weekActivityLogs,
+      weekWorkoutSessions,
+      trainingSettings,
+      muscleSets,
+      money,
     ] =
       await Promise.all([
         this.analyticsRepository.findRoutineTimes(userId, from, to),
@@ -176,6 +233,16 @@ export class GetPersonalAnalyticsSummaryUseCase {
         this.analyticsRepository.findBodyMeasurements(userId, from, to),
         this.analyticsRepository.findActiveBodyGoal(userId),
         this.analyticsRepository.findRoutineTimes(userId, previousFrom, previousTo),
+        this.analyticsRepository.findActivityTimes(userId, previousFrom, previousTo),
+        this.analyticsRepository.findWorkoutSessions(userId, previousFrom, previousTo),
+        this.analyticsRepository.findDailyActivityHours(userId, from, to),
+        this.analyticsRepository.findDailyActivityHours(userId, previousFrom, previousTo),
+        this.activityGoalRepository.findByUserId(userId),
+        this.activityLogRepository.findByUserAndDateRange(userId, weekFrom, weekTo),
+        this.analyticsRepository.findWorkoutSessions(userId, weekFrom, weekTo),
+        this.userTrainingSettingsRepository.find(userId),
+        this.analyticsRepository.findMuscleSets(userId, from, to),
+        this.moneyAnalytics.execute(userId, to),
       ]);
 
     const dataQualityWarnings = buildDataQualityWarnings(activityTimes, categoryTotals, workoutSessions);
@@ -186,10 +253,10 @@ export class GetPersonalAnalyticsSummaryUseCase {
     const sleep = buildSleepSummary(routineTimes);
     const previousSleep = buildSleepSummary(previousRoutineTimes);
     const work = buildWorkSummary(routineTimes, activityTimes);
-    const activities = buildActivitiesSummary(categoryTotals, activityTotals);
-    const training = buildTrainingSummary(workoutSessions, exerciseTotals, days, from, to);
+    const activities = buildActivitiesSummary(categoryTotals, activityTotals, dailyActivityHours, minRecordedDates(days));
+    const training = { ...buildTrainingSummary(workoutSessions, exerciseTotals, days, from, to), muscleSets: buildMuscleSets(muscleSets, from, to) };
     const body = buildBodySummary(bodyMeasurements, bodyGoal, from, to);
-    const timeline = buildTimeline(from, to, routineTimes, activityTimes, workoutSessions, bodyMeasurements);
+    const timeline = buildTimeline(from, to, routineTimes, activityTimes, workoutSessions, bodyMeasurements, dailyActivityHours);
     const insights = [
       ...dataQualityWarnings,
       ...buildSleepInsights(sleep),
@@ -208,19 +275,148 @@ export class GetPersonalAnalyticsSummaryUseCase {
       body,
       timeline,
       dataQuality: { warnings: dataQualityWarnings },
-      comparison: {
-        from: previousFrom,
-        to: previousTo,
-        sleepDays: previousSleep.days,
-        sleepAverageHours: previousSleep.averageHours,
-        sleepChangeHours: sleep.days >= 7 && previousSleep.days >= 7 && sleep.averageHours !== null && previousSleep.averageHours !== null
-          ? round2(sleep.averageHours - previousSleep.averageHours) : null,
-        bedtimeDispersionChangeMinutes: sleep.days >= 7 && previousSleep.days >= 7 && sleep.bedtimeDispersionMinutes !== null && previousSleep.bedtimeDispersionMinutes !== null
-          ? sleep.bedtimeDispersionMinutes - previousSleep.bedtimeDispersionMinutes : null,
+      comparison: buildComparison(
+        { from: previousFrom, to: previousTo, days },
+        { from, sleep, work, activities, training, measurements: bodyMeasurements },
+        {
+          sleep: previousSleep,
+          work: buildWorkSummary(previousRoutineTimes, previousActivityTimes),
+          dailyActivityHours: previousDailyActivityHours,
+          workoutSessions: previousWorkoutSessions,
+        },
+      ),
+      goals: {
+        week: { from: weekFrom, to: weekTo },
+        activities: buildActivityGoals(activityGoals ?? [], activityTotals, weekActivityLogs),
+        training: buildTrainingGoal(trainingSettings?.restWeekdays ?? [], weekWorkoutSessions),
       },
+      money,
       insights,
     };
   }
+}
+
+// Recorded dates an average needs in a period.
+function minRecordedDates(days: number): number {
+  return days <= 7 ? 3 : 7;
+}
+
+function isCompleteWeek(week: string, from: string, to: string): boolean {
+  return week >= from && formatDateOnly(addDaysUTC(parseDateOnly(week), 6)) <= to;
+}
+
+function buildMuscleSets(
+  entries: Awaited<ReturnType<PersonalAnalyticsRepository['findMuscleSets']>>,
+  from: string,
+  to: string,
+): PersonalAnalyticsSummary['training']['muscleSets'] {
+  if (!entries) return null;
+  const weeks = new Map<string, Map<MuscleGroup | null, number>>();
+  for (const entry of entries) {
+    const week = formatDateOnly(getWeekStart(parseDateOnly(entry.workoutDate)));
+    const groups = weeks.get(week) ?? new Map<MuscleGroup | null, number>();
+    groups.set(entry.muscleGroup, (groups.get(entry.muscleGroup) ?? 0) + entry.sets);
+    weeks.set(week, groups);
+  }
+  // In the listed order, unclassified last.
+  const order = (group: MuscleGroup | null) => (group === null ? MUSCLE_GROUPS.length : MUSCLE_GROUPS.indexOf(group));
+  return [...weeks.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([week, groups]) => ({
+      week,
+      complete: isCompleteWeek(week, from, to),
+      groups: [...groups.entries()].map(([group, sets]) => ({ group, sets })).sort((a, b) => order(a.group) - order(b.group)),
+    }));
+}
+
+function buildComparison(
+  previousRange: { from: string; to: string; days: number },
+  current: {
+    from: string;
+    sleep: PersonalAnalyticsSummary['sleep'];
+    work: PersonalAnalyticsSummary['work'];
+    activities: PersonalAnalyticsSummary['activities'];
+    training: PersonalAnalyticsSummary['training'];
+    measurements: Awaited<ReturnType<PersonalAnalyticsRepository['findBodyMeasurements']>>;
+  },
+  previous: {
+    sleep: PersonalAnalyticsSummary['sleep'];
+    work: PersonalAnalyticsSummary['work'];
+    dailyActivityHours: Awaited<ReturnType<PersonalAnalyticsRepository['findDailyActivityHours']>>;
+    workoutSessions: Awaited<ReturnType<PersonalAnalyticsRepository['findWorkoutSessions']>>;
+  },
+): PersonalAnalyticsSummary['comparison'] {
+  const { from, to, days } = previousRange;
+  const minSamples = minRecordedDates(days);
+  const change = (now: number | null, before: number | null, nowDays: number, beforeDays: number) =>
+    nowDays >= minSamples && beforeDays >= minSamples && now !== null && before !== null ? round2(now - before) : null;
+  const activityDays = previous.dailyActivityHours.length;
+  const activityAverage = averageDailyHours(previous.dailyActivityHours);
+  const trainingDays = new Set(previous.workoutSessions.map((session) => session.workoutDate)).size;
+  // The repository also returns the weigh-ins just before the range, so the
+  // last one of the previous period is among them when it has any.
+  const weighIns = current.measurements.filter((point) => point.weightKg !== null);
+  const lastBetween = (start: string, end: string) => weighIns.filter((point) => {
+    const date = point.measuredAt.slice(0, 10);
+    return date >= start && date <= end;
+  }).at(-1)?.weightKg ?? null;
+  const previousWeight = lastBetween(from, to);
+  // Nothing after the range is loaded, so its start is enough.
+  const currentWeight = lastBetween(current.from, '9999-12-31');
+
+  return {
+    from,
+    to,
+    sleepDays: previous.sleep.days,
+    sleepAverageHours: previous.sleep.averageHours,
+    sleepChangeHours: change(current.sleep.averageHours, previous.sleep.averageHours, current.sleep.days, previous.sleep.days),
+    bedtimeDispersionChangeMinutes: change(current.sleep.bedtimeDispersionMinutes, previous.sleep.bedtimeDispersionMinutes, current.sleep.days, previous.sleep.days),
+    minSamples,
+    workDays: previous.work.days,
+    workAverageDayHours: previous.work.averageDayHours,
+    workChangeHours: change(current.work.averageDayHours, previous.work.averageDayHours, current.work.days, previous.work.days),
+    activityDays,
+    activityAverageDayHours: activityAverage,
+    activityChangeHours: change(current.activities.averageDayHours, activityAverage, current.activities.recordedDays, activityDays),
+    trainingDays,
+    trainingDaysChange: current.training.activeDays > 0 && trainingDays > 0 ? current.training.activeDays - trainingDays : null,
+    weightKg: previousWeight,
+    weightChangeKg: currentWeight !== null && previousWeight !== null ? round2(currentWeight - previousWeight) : null,
+  };
+}
+
+function averageDailyHours(entries: { totalHours: number }[]): number | null {
+  const value = average(entries.map((entry) => entry.totalHours));
+  return value === null ? null : round2(value);
+}
+
+function buildActivityGoals(
+  goals: NonNullable<Awaited<ReturnType<ActivityGoalRepository['findByUserId']>>>,
+  activityTotals: Awaited<ReturnType<PersonalAnalyticsRepository['findActivityTotals']>>,
+  weekLogs: Awaited<ReturnType<ActivityLogRepository['findByUserAndDateRange']>>,
+): PersonalAnalyticsSummary['goals']['activities'] {
+  return activityTotals.flatMap((activity) => {
+    const goal = goals.find((item) => item.activityId === activity.activityId);
+    if (!goal) return [];
+    return [{
+      activityId: goal.activityId,
+      name: activity.activityName,
+      weeklyHours: goal.weeklyHours,
+      restDays: goal.restDays,
+      days: weekLogs.filter((log) => log.activityId === goal.activityId)
+        .map((log) => ({ date: log.logDate, hours: Number(log.hours) })),
+    }];
+  });
+}
+
+// Without configured rest weekdays there is no training goal to compare with.
+function buildTrainingGoal(
+  restWeekdays: number[],
+  weekSessions: Awaited<ReturnType<PersonalAnalyticsRepository['findWorkoutSessions']>>,
+): PersonalAnalyticsSummary['goals']['training'] {
+  const targetDays = 7 - new Set(restWeekdays).size;
+  if (!restWeekdays.length || targetDays <= 0) return null;
+  return { targetDays, restWeekdays, dates: [...new Set(weekSessions.map((session) => session.workoutDate))] };
 }
 
 function normalizeForMatch(value: string): string {
@@ -279,11 +475,12 @@ function buildTimeline(
   activityTimes: Awaited<ReturnType<PersonalAnalyticsRepository['findActivityTimes']>>,
   workouts: Awaited<ReturnType<PersonalAnalyticsRepository['findWorkoutSessions']>>,
   measurements: Awaited<ReturnType<PersonalAnalyticsRepository['findBodyMeasurements']>>,
+  dailyActivityHours: Awaited<ReturnType<PersonalAnalyticsRepository['findDailyActivityHours']>>,
 ): PersonalAnalyticsSummary['timeline'] {
   const byDate = new Map<string, PersonalAnalyticsSummary['timeline'][number]>();
   for (let cursor = parseDateOnly(from); formatDateOnly(cursor) <= to; cursor = addDaysUTC(cursor, 1)) {
     const date = formatDateOnly(cursor);
-    byDate.set(date, { date, sleepHours: null, workHours: null, activityHours: null, workoutMinutes: null, weightKg: null });
+    byDate.set(date, { date, sleepHours: null, workHours: null, activityHours: null, workoutMinutes: null, weightKg: null, workoutSessions: null, labeledHours: null });
   }
 
   for (const entry of principalSleepEntries(routineTimes.filter((sample) => sample.isSleep))) {
@@ -305,7 +502,13 @@ function buildTimeline(
   for (const workout of workouts) {
     const row = byDate.get(workout.workoutDate);
     if (!row) continue;
+    row.workoutSessions = (row.workoutSessions ?? 0) + 1;
     if (workout.durationMinutes > 0) row.workoutMinutes = round2((row.workoutMinutes ?? 0) + workout.durationMinutes);
+  }
+
+  for (const entry of dailyActivityHours) {
+    const row = byDate.get(entry.logDate);
+    if (row) row.labeledHours = entry.totalHours;
   }
 
   for (const measurement of measurements) {
@@ -418,6 +621,8 @@ function weekdayAverages(samples: { weekday: number; value: number }[]): { weekd
 function buildActivitiesSummary(
   categoryTotals: Awaited<ReturnType<PersonalAnalyticsRepository['findCategoryTotals']>>,
   activityTotals: Awaited<ReturnType<PersonalAnalyticsRepository['findActivityTotals']>>,
+  dailyHours: Awaited<ReturnType<PersonalAnalyticsRepository['findDailyActivityHours']>>,
+  minDays: number,
 ) {
   const totalHours = round2(categoryTotals.reduce((sum, category) => sum + category.totalHours, 0));
   const activitiesByCategory = new Map<string, typeof activityTotals>();
@@ -429,10 +634,12 @@ function buildActivitiesSummary(
   return {
     hasData: totalHours > 0,
     totalHours,
+    recordedDays: dailyHours.length,
+    averageDayHours: averageDailyHours(dailyHours),
     categories: categoryTotals.map((category) => {
       const categoryActivities = (activitiesByCategory.get(category.categoryId) ?? [])
         .map((activity) => {
-          const hasEnoughData = hasEnoughActivityData(activity.totalHours, activity.activeDays);
+          const hasEnoughData = hasEnoughActivityData(activity.totalHours, activity.activeDays, minDays);
           return {
             activityId: activity.activityId,
             name: activity.activityName,
@@ -445,7 +652,7 @@ function buildActivitiesSummary(
           };
         })
         .sort((a, b) => b.totalHours - a.totalHours || b.activeDays - a.activeDays || a.name.localeCompare(b.name));
-      const hasEnoughData = hasEnoughActivityData(category.totalHours, category.activeDays);
+      const hasEnoughData = hasEnoughActivityData(category.totalHours, category.activeDays, minDays);
       return {
         categoryId: category.categoryId,
         name: category.categoryName,
@@ -472,8 +679,8 @@ function buildActivitiesSummary(
   };
 }
 
-function hasEnoughActivityData(totalHours: number, activeDays: number): boolean {
-  return totalHours > 0 && activeDays >= 7;
+function hasEnoughActivityData(totalHours: number, activeDays: number, minDays: number): boolean {
+  return totalHours > 0 && activeDays >= minDays;
 }
 
 function insufficientActivityMessage(totalHours: number, activeDays: number): string {
@@ -492,7 +699,7 @@ function buildTrainingSummary(
   const activeDates = new Set(workoutSessions.map((session) => session.workoutDate));
   const weeklyDays = new Map<string, number>();
   for (let cursor = parseDateOnly(from); formatDateOnly(cursor) <= to; cursor = addDaysUTC(cursor, 1)) {
-    const week = formatDateOnly(addDaysUTC(cursor, -((cursor.getUTCDay() + 6) % 7)));
+    const week = formatDateOnly(getWeekStart(cursor));
     weeklyDays.set(week, (weeklyDays.get(week) ?? 0) + (activeDates.has(formatDateOnly(cursor)) ? 1 : 0));
   }
   const byWeekday = new Map<number, typeof workoutSessions>();
@@ -510,7 +717,7 @@ function buildTrainingSummary(
     sessionsPerWeek: round2(activeDates.size / Math.max(days / 7, 1)),
     activeDays: activeDates.size,
     weeklyDays: [...weeklyDays.entries()].map(([week, activeDays]) => ({ week, days: activeDays,
-      complete: week >= from && formatDateOnly(addDaysUTC(parseDateOnly(week), 6)) <= to })),
+      complete: isCompleteWeek(week, from, to) })),
     lastWorkoutDate: workoutSessions.at(-1)?.workoutDate ?? null,
     weekdayCounts: [...byWeekday.entries()]
       .map(([weekday, sessions]) => ({

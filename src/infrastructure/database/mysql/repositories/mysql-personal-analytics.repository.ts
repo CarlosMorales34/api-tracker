@@ -5,11 +5,16 @@ import {
   AnalyticsBodyGoalSnapshot,
   AnalyticsBodyMeasurementPoint,
   AnalyticsCategoryTotal,
+  AnalyticsDailyActivityHours,
   AnalyticsExerciseTotal,
+  AnalyticsMuscleSets,
   AnalyticsRoutineTimeEntry,
   AnalyticsWorkoutSession,
   PersonalAnalyticsRepository,
 } from '../../../../domain/repositories/personal-analytics.repository';
+import { normalizeExerciseName } from '../../../../shared/utils/exercise-name';
+import type { MuscleGroup } from '../../../../shared/utils/muscle-groups';
+import { hasMuscleGroupColumn } from './mysql-exercise-catalog.repository';
 
 interface RoutineTimeRow extends RowDataPacket {
   routine_id: string;
@@ -50,6 +55,11 @@ interface ActivityTotalRow extends RowDataPacket {
   activity_name: string;
   total_hours: number | string | null;
   active_days: number;
+}
+
+interface DailyActivityHoursRow extends RowDataPacket {
+  log_date: string | Date;
+  total_hours: number | string;
 }
 
 interface WorkoutSessionRow extends RowDataPacket {
@@ -236,6 +246,21 @@ export class MysqlPersonalAnalyticsRepository implements PersonalAnalyticsReposi
     }));
   }
 
+  async findDailyActivityHours(userId: string, from: string, to: string): Promise<AnalyticsDailyActivityHours[]> {
+    const [rows] = await this.pool.query<DailyActivityHoursRow[]>(
+      `SELECT al.log_date, ROUND(SUM(${effectiveActivityHoursSql}), 2) AS total_hours
+       FROM activity_logs al
+       JOIN activities a ON a.id = al.activity_id
+       JOIN activity_categories ac ON ac.id = a.category_id
+       WHERE ac.user_id = ? AND al.log_date BETWEEN ? AND ?
+       GROUP BY al.log_date
+       HAVING total_hours > 0
+       ORDER BY al.log_date ASC`,
+      [userId, from, to],
+    );
+    return rows.map((row) => ({ logDate: dateOnly(row.log_date)!, totalHours: Number(row.total_hours) }));
+  }
+
   async findWorkoutSessions(userId: string, from: string, to: string): Promise<AnalyticsWorkoutSession[]> {
     const [workoutRows] = await this.pool.query<WorkoutSessionRow[]>(
       `SELECT w.id AS workout_id, w.workout_date, ROUND(w.duration_seconds / 60, 1) AS duration_minutes,
@@ -382,5 +407,46 @@ export class MysqlPersonalAnalyticsRepository implements PersonalAnalyticsReposi
       startDate: dateOnly(row.start_date)!,
       targetDate: dateOnly(row.target_date),
     };
+  }
+
+  async findMuscleSets(userId: string, from: string, to: string): Promise<AnalyticsMuscleSets[] | null> {
+    if (!(await hasMuscleGroupColumn(this.pool))) return null;
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT w.workout_date, we.name, we.sets, we.exercise_id, ec.muscle_group
+       FROM workout_exercises we
+       JOIN workouts w ON w.id = we.workout_id
+       LEFT JOIN exercise_catalog ec ON ec.id = we.exercise_id
+       WHERE w.user_id = ? AND w.workout_date BETWEEN ? AND ?
+       ORDER BY w.workout_date ASC, we.sort_order ASC`,
+      [userId, from, to],
+    );
+    // Records without a catalog link are matched by name, through the same
+    // normalization and aliases that link them when they are saved.
+    const byAlias = rows.some((row) => !row.exercise_id) ? await this.muscleGroupsByAlias(userId) : null;
+
+    return rows.map((row) => ({
+      workoutDate: dateOnly(row.workout_date)!,
+      muscleGroup: (row.exercise_id ? row.muscle_group : byAlias?.get(normalizeExerciseName(row.name))) ?? null,
+      sets: Number(row.sets),
+    }));
+  }
+
+  private async muscleGroupsByAlias(userId: string): Promise<Map<string, MuscleGroup | null>> {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT ea.normalized_name, ec.muscle_group
+       FROM exercise_aliases ea JOIN exercise_catalog ec ON ec.id = ea.exercise_id
+       WHERE ea.user_id = ?`,
+      [userId],
+    );
+    return new Map(rows.map((row) => [row.normalized_name, row.muscle_group]));
+  }
+
+  async findIncomeCurrencies(userId: string, from: string, to: string): Promise<(string | null)[]> {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT DISTINCT currency FROM finance_entries
+       WHERE user_id = ? AND type = 'income' AND week_start_date BETWEEN ? AND ?`,
+      [userId, from, to],
+    );
+    return rows.map((row) => row.currency);
   }
 }
