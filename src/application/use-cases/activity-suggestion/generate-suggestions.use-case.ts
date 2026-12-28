@@ -4,14 +4,17 @@ import { DEFAULT_USER_SUGGESTION_SETTINGS } from '../../../domain/entities/user-
 import { ActivitySuggestionRepository } from '../../../domain/repositories/activity-suggestion.repository';
 import { FixedRoutineRepository } from '../../../domain/repositories/fixed-routine.repository';
 import { SuggestionFeedbackRepository } from '../../../domain/repositories/suggestion-feedback.repository';
+import { SuggestionFeedback } from '../../../domain/entities/suggestion-feedback.entity';
 import { UserSuggestionSettingsRepository } from '../../../domain/repositories/user-suggestion-settings.repository';
 import { SUGGESTION_THRESHOLDS } from '../../../shared/config/suggestion-thresholds';
 import {
+  TimeBlock,
   blendMinutesWithCorrections,
   computeConfidence,
   formatMinutesAsHHMM,
   meetsShowThreshold,
   parseHHMMToMinutes,
+  unwrapAroundReference,
 } from '../../../shared/utils/activity-pattern-calculations';
 import { parseDateOnly, todayDateOnly } from '../../../shared/utils/week';
 import { DetectActivityPatternsUseCase } from './detect-activity-patterns.use-case';
@@ -29,12 +32,45 @@ function describeWeekdays(weekdays: number[]): string {
   return sorted.map((day) => WEEKDAY_ABBR_ES[day]).join(', ');
 }
 
-function extractSuggestedMinutes(
-  values: Record<string, unknown> | null,
-  field: 'suggestedStartTime' | 'suggestedEndTime',
-): number | null {
+type TimeField = 'suggestedStartTime' | 'suggestedEndTime';
+
+function extractSuggestedMinutes(values: Record<string, unknown> | null, field: TimeField): number | null {
   const raw = values?.[field];
   return typeof raw === 'string' ? parseHHMMToMinutes(raw) : null;
+}
+
+// With several blocks a day, a correction further than this from the first
+// block is about another block; blending it in would suggest a time in between.
+const MAX_CORRECTION_DISTANCE_MINUTES = 180;
+
+// `corrections` arrive newest first (see findRecentCorrectionsForTarget).
+function blendWithCorrections(
+  patternTime: string,
+  corrections: SuggestionFeedback[],
+  field: TimeField,
+  blockCount: number,
+): string {
+  const patternMinutes = parseHHMMToMinutes(patternTime);
+  const values = [...corrections]
+    .reverse()
+    // Only the field the user actually changed counts as a correction of it.
+    .filter((feedback) => feedback.finalValues?.[field] !== feedback.originalValues?.[field])
+    .map((feedback) => extractSuggestedMinutes(feedback.finalValues, field))
+    .filter((value): value is number => value !== null)
+    .map((value) => unwrapAroundReference(value, patternMinutes))
+    .filter((value) => blockCount === 1 || Math.abs(value - patternMinutes) <= MAX_CORRECTION_DISTANCE_MINUTES);
+  return formatMinutesAsHHMM(blendMinutesWithCorrections(patternMinutes, values));
+}
+
+function describeBlocks(first: TimeBlock, blocks: TimeBlock[]): string {
+  return [first, ...blocks.slice(1)].map((block) => `${block.start}-${block.end}`).join(', ');
+}
+
+// A pending suggestion that no longer matches the history must not keep
+// being shown.
+function isOutdated(suggestion: ActivitySuggestion, schedule: TimeBlock): boolean {
+  const values = suggestion.suggestedValuesSnapshot();
+  return values.suggestedStartTime !== schedule.start || values.suggestedEndTime !== schedule.end;
 }
 
 function computeHabitConfidence(input: {
@@ -147,18 +183,22 @@ export class GenerateSuggestionsUseCase {
         if (alreadyPending) await this.activitySuggestionRepository.updatePendingDuplicatesStatus(userId, { ...target, categoryId: null }, 'expired');
         continue;
       }
-      if (alreadyPending) continue;
-
-      // No más de una por rutina el mismo día, sin importar en qué haya
-      // quedado (aceptada, descartada, expirada) -- evita re-sugerir en
-      // cada carga de página el mismo día, pero sí permite una nueva mañana.
-      const alreadyToday = await this.activitySuggestionRepository.countRecentByStatusForTarget(
-        userId,
-        target,
-        ['pending', 'accepted', 'accepted_with_changes', 'dismissed', 'expired'],
-        todayStart,
-      );
-      if (alreadyToday > 0) continue;
+      const schedule = await this.suggestedSchedule(userId, { activityId: null, routineId: pattern.routineId }, pattern);
+      if (alreadyPending) {
+        if (!isOutdated(alreadyPending, schedule)) continue;
+        await this.activitySuggestionRepository.updatePendingDuplicatesStatus(userId, { ...target, categoryId: null }, 'expired');
+      } else {
+        // No más de una por rutina el mismo día, sin importar en qué haya
+        // quedado (aceptada, descartada, expirada) -- evita re-sugerir en
+        // cada carga de página el mismo día, pero sí permite una nueva mañana.
+        const alreadyToday = await this.activitySuggestionRepository.countRecentByStatusForTarget(
+          userId,
+          target,
+          ['pending', 'accepted', 'accepted_with_changes', 'dismissed', 'expired'],
+          todayStart,
+        );
+        if (alreadyToday > 0) continue;
+      }
 
       const [recentDismissals, recentAcceptances] = await Promise.all([
         this.activitySuggestionRepository.countRecentByStatusForTarget(userId, target, ['dismissed'], sinceDate),
@@ -188,25 +228,10 @@ export class GenerateSuggestionsUseCase {
         recentAcceptancesForSimilar: 0,
       }))) continue;
 
-      const corrections = await this.suggestionFeedbackRepository.findRecentCorrectionsForTarget(
-        userId,
-        { activityId: null, routineId: pattern.routineId },
-        SUGGESTION_THRESHOLDS.RECENT_CORRECTIONS_WINDOW,
-      );
-      const startCorrections = corrections
-        .map((feedback) => extractSuggestedMinutes(feedback.finalValues, 'suggestedStartTime'))
-        .filter((value): value is number => value !== null);
-      const endCorrections = corrections
-        .map((feedback) => extractSuggestedMinutes(feedback.finalValues, 'suggestedEndTime'))
-        .filter((value): value is number => value !== null);
-
-      const blendedStartMinutes = blendMinutesWithCorrections(parseHHMMToMinutes(pattern.startTime), startCorrections);
-      const blendedEndMinutes = blendMinutesWithCorrections(parseHHMMToMinutes(pattern.endTime), endCorrections);
-
       const percent = Math.round(pattern.matchRatio * 100);
       const prefix = currentWeekdays === null ? 'Podemos confirmar el horario de tu rutina: ' : 'Horario basado en tus registros: ';
       const reason =
-        `${prefix}${describeWeekdays(pattern.weekdays)} · ${formatMinutesAsHHMM(blendedStartMinutes)}-${formatMinutesAsHHMM(blendedEndMinutes)} · ` +
+        `${prefix}${describeWeekdays(pattern.weekdays)} · ${describeBlocks(schedule, pattern.blocks)} · ` +
         `${pattern.sampleCount} registros en ${pattern.distinctWeeks} semanas · ${percent}% de coincidencia${describeScheduleCertainty(scheduleDispersionMinutes)}`;
 
       const suggestion = ActivitySuggestion.create({
@@ -215,8 +240,8 @@ export class GenerateSuggestionsUseCase {
         suggestionType: 'update_routine',
         routineId: pattern.routineId,
         suggestedDays: pattern.weekdays,
-        suggestedStartTime: formatMinutesAsHHMM(blendedStartMinutes),
-        suggestedEndTime: formatMinutesAsHHMM(blendedEndMinutes),
+        suggestedStartTime: schedule.start,
+        suggestedEndTime: schedule.end,
         suggestedDurationMinutes: pattern.durationMinutes,
         confidence,
         sampleCount: pattern.sampleCount,
@@ -256,7 +281,15 @@ export class GenerateSuggestionsUseCase {
         }
         continue;
       }
-      if (alreadyPending) continue;
+      const schedule = await this.suggestedSchedule(userId, { activityId: pattern.activityId, routineId: null }, pattern);
+      if (alreadyPending) {
+        if (!isOutdated(alreadyPending, schedule)) continue;
+        await this.activitySuggestionRepository.updatePendingDuplicatesStatus(
+          userId,
+          { ...target, categoryId: pattern.categoryId },
+          'expired',
+        );
+      }
 
       const [recentDismissals, recentAcceptances] = await Promise.all([
         this.activitySuggestionRepository.countRecentByStatusForTarget(userId, target, ['dismissed'], sinceDate),
@@ -279,28 +312,10 @@ export class GenerateSuggestionsUseCase {
       });
       if (!meetsShowThreshold(confidence)) continue;
 
-      // Correcciones recientes del usuario para esta misma actividad -- el
-      // horario sugerido se acerca gradualmente a ellas en vez de repetir
-      // ciegamente la mediana histórica (ver blendMinutesWithCorrections).
-      const corrections = await this.suggestionFeedbackRepository.findRecentCorrectionsForTarget(
-        userId,
-        { activityId: pattern.activityId, routineId: null },
-        SUGGESTION_THRESHOLDS.RECENT_CORRECTIONS_WINDOW,
-      );
-      const startCorrections = corrections
-        .map((feedback) => extractSuggestedMinutes(feedback.finalValues, 'suggestedStartTime'))
-        .filter((value): value is number => value !== null);
-      const endCorrections = corrections
-        .map((feedback) => extractSuggestedMinutes(feedback.finalValues, 'suggestedEndTime'))
-        .filter((value): value is number => value !== null);
-
-      const blendedStartMinutes = blendMinutesWithCorrections(parseHHMMToMinutes(pattern.startTime), startCorrections);
-      const blendedEndMinutes = blendMinutesWithCorrections(parseHHMMToMinutes(pattern.endTime), endCorrections);
-
       const percent = Math.round(pattern.matchRatio * 100);
       const prefix = suggestionType === 'create_routine' ? 'Podrías convertir esto en rutina: ' : '';
       const reason =
-        `${prefix}${describeWeekdays(pattern.weekdays)} · ${formatMinutesAsHHMM(blendedStartMinutes)}-${formatMinutesAsHHMM(blendedEndMinutes)} · ` +
+        `${prefix}${describeWeekdays(pattern.weekdays)} · ${describeBlocks(schedule, pattern.blocks)} · ` +
         `${pattern.sampleCount} registros en ${pattern.distinctWeeks} semanas · ${percent}% de coincidencia${describeScheduleCertainty(scheduleDispersionMinutes)}`;
 
       const suggestion = ActivitySuggestion.create({
@@ -310,8 +325,8 @@ export class GenerateSuggestionsUseCase {
         activityId: pattern.activityId,
         categoryId: pattern.categoryId,
         suggestedDays: pattern.weekdays,
-        suggestedStartTime: formatMinutesAsHHMM(blendedStartMinutes),
-        suggestedEndTime: formatMinutesAsHHMM(blendedEndMinutes),
+        suggestedStartTime: schedule.start,
+        suggestedEndTime: schedule.end,
         suggestedDurationMinutes: pattern.durationMinutes,
         // "Crear únicamente ocurrencias futuras": la rutina, si se acepta,
         // arranca hoy -- nunca afecta routine_logs pasados (esos ya existen
@@ -328,5 +343,23 @@ export class GenerateSuggestionsUseCase {
       created.push(suggestion);
     }
     return created;
+  }
+
+  // First block of the detected pattern, moved gradually towards the user's
+  // recent corrections.
+  private async suggestedSchedule(
+    userId: string,
+    target: { activityId: string | null; routineId: string | null },
+    pattern: { startTime: string; endTime: string; blocks: TimeBlock[] },
+  ): Promise<TimeBlock> {
+    const corrections = await this.suggestionFeedbackRepository.findRecentCorrectionsForTarget(
+      userId,
+      target,
+      SUGGESTION_THRESHOLDS.RECENT_CORRECTIONS_WINDOW,
+    );
+    return {
+      start: blendWithCorrections(pattern.startTime, corrections, 'suggestedStartTime', pattern.blocks.length),
+      end: blendWithCorrections(pattern.endTime, corrections, 'suggestedEndTime', pattern.blocks.length),
+    };
   }
 }

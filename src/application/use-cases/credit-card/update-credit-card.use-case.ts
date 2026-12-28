@@ -6,23 +6,24 @@ import { UpdateCreditCardDto } from '../../dtos/update-credit-card.dto';
 export class UpdateCreditCardUseCase {
   constructor(private readonly creditCardRepository: CreditCardRepository) {}
 
-  async execute(userId: string, id: string, dto: UpdateCreditCardDto): Promise<CreditCard> {
+  async execute(userId: string, id: string, dto: UpdateCreditCardDto & { cutOffDay?: number | null }): Promise<CreditCard> {
+    const owed = dto.amountOwed;
+    const onlyBalance =
+      owed !== undefined && [dto.name, dto.creditLimit, dto.dueDay, dto.cutOffDay].every((value) => value === undefined);
     // amountOwed pasa por reconciliación (deja un FinanceAdjustment
-    // auditable) en vez del UPDATE directo que usan name/creditLimit/dueDay.
-    if (dto.amountOwed !== undefined) {
-      const { card } = await this.creditCardRepository.reconcileAmountOwed(userId, id, dto.amountOwed, dto.reason ?? null);
-      if (dto.name === undefined && dto.creditLimit === undefined && dto.dueDay === undefined) {
-        return card;
-      }
-    }
+    // auditable) en vez del UPDATE directo que usan name/creditLimit/dueDay/cutOffDay.
+    const reconcile = async (): Promise<CreditCard> =>
+      (await this.creditCardRepository.reconcileAmountOwed(userId, id, owed!, dto.reason ?? null)).card;
+    if (onlyBalance) return reconcile();
 
     const card = await this.creditCardRepository.findById(id);
     if (!card || card.userId !== userId) {
       throw new NotFoundError('CreditCard', id);
     }
 
-    card.applyUpdate({ name: dto.name, creditLimit: dto.creditLimit, dueDay: dto.dueDay });
+    // Los campos van primero: si no se pueden guardar, el saldo no se mueve.
+    card.applyUpdate({ name: dto.name, creditLimit: dto.creditLimit, dueDay: dto.dueDay, cutOffDay: dto.cutOffDay });
     await this.creditCardRepository.update(card);
-    return card;
+    return owed === undefined ? card : reconcile();
   }
 }

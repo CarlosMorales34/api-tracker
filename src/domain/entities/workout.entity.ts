@@ -13,7 +13,32 @@ export interface WorkoutExerciseProps {
   isBodyweight: boolean;
   sets: number;
   reps: number[];
+  // One weight per set, only when the sets differ; otherwise `weight` applies
+  // to every set. `weight` then holds the heaviest set.
+  setWeights?: (number | null)[] | null;
   sortOrder: number;
+}
+
+// The weight of each set, one per entry of `reps`.
+export function expandSetWeights(
+  weight: number | null,
+  setWeights: (number | null)[] | null | undefined,
+  reps: number[],
+): (number | null)[] {
+  return reps.map((_, index) => (setWeights ? setWeights[index] ?? null : weight));
+}
+
+// What gets stored for a submitted exercise. Sets that all weigh the same are a
+// single weight, the same shape older clients send.
+export function normalizeSetWeights(
+  weight: number | null,
+  setWeights: (number | null)[] | null | undefined,
+): { weight: number | null; setWeights: (number | null)[] | null } {
+  if (!setWeights || setWeights.length === 0) return { weight, setWeights: null };
+  const [first = null] = setWeights;
+  if (setWeights.every((value) => value === first)) return { weight: first, setWeights: null };
+  const loads = setWeights.filter((value): value is number => value !== null);
+  return { weight: loads.length > 0 ? Math.max(...loads) : null, setWeights };
 }
 
 export class WorkoutExercise {
@@ -47,14 +72,19 @@ export class WorkoutExercise {
     return this.props.reps;
   }
 
+  get setWeights(): (number | null)[] {
+    return expandSetWeights(this.props.weight, this.props.setWeights, this.props.reps);
+  }
+
   get totalReps(): number {
     return this.props.reps.reduce((sum, r) => sum + r, 0);
   }
 
-  // Volumen = peso x repeticiones totales; 0 si no hay peso registrado
-  // (ejercicios de peso corporal no deberían dominar la gráfica de volumen).
+  // Volumen = suma de peso x repeticiones de cada serie; 0 si no hay peso
+  // registrado (ejercicios de peso corporal no deberían dominar la gráfica).
   get volume(): number {
-    return (this.props.weight ?? 0) * this.totalReps;
+    const weights = this.setWeights;
+    return this.props.reps.reduce((sum, reps, index) => sum + (weights[index] ?? 0) * reps, 0);
   }
 
   toJSON() {
@@ -66,6 +96,7 @@ export class WorkoutExercise {
       isBodyweight: this.props.isBodyweight,
       sets: this.props.sets,
       reps: this.props.reps,
+      setWeights: this.setWeights,
     };
   }
 }

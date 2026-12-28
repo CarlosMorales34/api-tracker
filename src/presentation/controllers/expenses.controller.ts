@@ -9,6 +9,7 @@ import { UpdateFixedExpenseUseCase } from '../../application/use-cases/expenses/
 import { DeleteFixedExpenseUseCase } from '../../application/use-cases/expenses/delete-fixed-expense.use-case';
 import { GetExpensesSummaryUseCase } from '../../application/use-cases/expenses/get-expenses-summary.use-case';
 import { isValidDateOnly } from '../../shared/utils/week';
+import { ExpenseCategoriesController } from './expenses-categories.controller';
 
 export class ExpensesController {
   constructor(
@@ -21,6 +22,7 @@ export class ExpensesController {
     private readonly updateFixedExpenseUseCase: UpdateFixedExpenseUseCase,
     private readonly deleteFixedExpenseUseCase: DeleteFixedExpenseUseCase,
     private readonly getExpensesSummaryUseCase: GetExpensesSummaryUseCase,
+    readonly categories: ExpenseCategoriesController,
   ) {}
 
   listDaily = async (req: Request, res: Response): Promise<void> => {

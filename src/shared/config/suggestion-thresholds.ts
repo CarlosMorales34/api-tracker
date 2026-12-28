@@ -22,6 +22,9 @@ export const SUGGESTION_THRESHOLDS = {
   MIN_ROUTINE_MATCH_RATIO_TO_UPDATE: 0.6,
   // Ventana de historial que analiza el detector, en semanas hacia atrás.
   PATTERN_LOOKBACK_WEEKS: 8,
+  // Shifts of one day separated by up to this break can count as one block
+  // (morning, afternoon) when the day has more shifts than usual.
+  MAX_BREAK_MINUTES_WITHIN_BLOCK: 90,
 
   // --- Fórmula de confianza (ver activity-pattern-calculations.ts) ---
   // sampleFactor satura en 1.0 cuando sampleCount alcanza el doble del mínimo.

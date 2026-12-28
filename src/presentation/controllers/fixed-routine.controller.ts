@@ -5,6 +5,7 @@ import { ListFixedRoutinesForDateUseCase } from '../../application/use-cases/fix
 import { DeleteFixedRoutineUseCase } from '../../application/use-cases/fixed-routine/delete-fixed-routine.use-case';
 import { PutRoutineLogUseCase } from '../../application/use-cases/fixed-routine/put-routine-log.use-case';
 import { UpdateFixedRoutineUseCase } from '../../application/use-cases/fixed-routine/update-fixed-routine.use-case';
+import { resolveUserToday } from '../../shared/utils/week';
 
 export class FixedRoutineController {
   constructor(
@@ -76,7 +77,8 @@ export class FixedRoutineController {
       end: time.end ?? null,
     }));
 
-    const saved = await this.putRoutineLogUseCase.execute(userId, id, date, normalizedTimes);
+    const userToday = resolveUserToday(req.get('x-local-date'));
+    const saved = await this.putRoutineLogUseCase.execute(userId, id, date, normalizedTimes, userToday);
     res.status(200).json({ times: saved });
   };
 }

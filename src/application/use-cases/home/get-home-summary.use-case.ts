@@ -1,11 +1,12 @@
 import { ActivityLogRepository } from '../../../domain/repositories/activity-log.repository';
+import { RoutineLogRepository } from '../../../domain/repositories/routine-log.repository';
 import { MoneyEntryRepository } from '../../../domain/repositories/money-entry.repository';
 import { BodyMeasurementRepository } from '../../../domain/repositories/body-measurement.repository';
 import { BodyGoalRepository } from '../../../domain/repositories/body-goal.repository';
 import { GetWeeklyLogWeekUseCase, CategoryHoursItem } from '../weekly-log/get-weekly-log-week.use-case';
+import { GetSavingsSummaryUseCase } from '../finance/get-savings-summary.use-case';
+import { accumulatedSavings } from '../../../shared/utils/finance-calculations';
 import { addDaysUTC, formatDateOnly, getWeekNumberForDate, parseDateOnly, todayDateOnly } from '../../../shared/utils/week';
-
-const STREAK_LOOKBACK_DAYS = 120;
 
 export interface HomeSummary {
   streak: { days: number; hasData: boolean };
@@ -34,26 +35,26 @@ export class GetHomeSummaryUseCase {
     private readonly moneyEntryRepository: MoneyEntryRepository,
     private readonly bodyMeasurementRepository: BodyMeasurementRepository,
     private readonly bodyGoalRepository: BodyGoalRepository,
+    private readonly getSavingsSummaryUseCase: GetSavingsSummaryUseCase,
+    private readonly routineLogRepository: RoutineLogRepository,
   ) {}
 
-  async execute(userId: string): Promise<HomeSummary> {
+  // `userToday` is the local date of the user's device, used by the streak.
+  async execute(userId: string, userToday: string = todayDateOnly()): Promise<HomeSummary> {
     const today = parseDateOnly(todayDateOnly());
     const { year: weekYear, weekNumber } = getWeekNumberForDate(today);
     const currentYear = today.getUTCFullYear();
-    const currentMonth = today.getUTCMonth() + 1;
 
-    const [streak, weekDetail, incomeThisMonth, expenseThisMonth, latestMeasurement, activeGoal, yearsWithFinance] =
-      await Promise.all([
-        this.computeStreak(userId),
-        this.getWeeklyLogWeekUseCase.execute(userId, weekYear, weekNumber),
-        this.moneyEntryRepository.sumByUserTypeAndMonth(userId, 'income', currentYear, currentMonth),
-        this.moneyEntryRepository.sumByUserTypeAndMonth(userId, 'expense', currentYear, currentMonth),
-        this.bodyMeasurementRepository.findLatest(userId),
-        this.bodyGoalRepository.findActive(userId),
-        this.moneyEntryRepository.findDistinctYearsWithEntries(userId),
-      ]);
+    const [streak, weekDetail, monthFlow, latestMeasurement, activeGoal, yearsWithFinance] = await Promise.all([
+      this.computeStreak(userId, userToday),
+      this.getWeeklyLogWeekUseCase.execute(userId, weekYear, weekNumber),
+      this.getSavingsSummaryUseCase.currentMonthFlow(userId),
+      this.bodyMeasurementRepository.findLatest(userId),
+      this.bodyGoalRepository.findActive(userId),
+      this.moneyEntryRepository.findDistinctYearsWithEntries(userId),
+    ]);
 
-    const monthlyBalanceHasData = incomeThisMonth > 0 || expenseThisMonth > 0;
+    const monthlyBalanceHasData = monthFlow.income > 0 || monthFlow.expense > 0;
 
     // targetWeightKg puede ser null (metas 'maintain'/'recomp' no siempre
     // tienen un único número) -- ahí se cae al peso inicial de la meta
@@ -70,9 +71,9 @@ export class GetHomeSummaryUseCase {
       },
       categoryHours: weekDetail.categoryHours,
       monthlyBalance: {
-        amount: incomeThisMonth - expenseThisMonth,
-        income: incomeThisMonth,
-        expenses: expenseThisMonth,
+        amount: accumulatedSavings([monthFlow]),
+        income: monthFlow.income,
+        expenses: monthFlow.expense,
         hasData: monthlyBalanceHasData,
       },
       currentWeight: {
@@ -84,18 +85,20 @@ export class GetHomeSummaryUseCase {
     };
   }
 
-  private async computeStreak(userId: string): Promise<number> {
-    const today = todayDateOnly();
-    const todayDate = parseDateOnly(today);
-    const from = formatDateOnly(addDaysUTC(todayDate, -STREAK_LOOKBACK_DAYS));
-    const logs = await this.activityLogRepository.findByUserAndDateRange(userId, from, today);
-    const daysWithLogs = new Set(logs.map((log) => log.logDate));
+  // A day counts with an activity log or a routine time log. While nothing is
+  // logged today the streak is not broken yet: counting starts from yesterday.
+  private async computeStreak(userId: string, today: string): Promise<number> {
+    const [activityDates, routineDates] = await Promise.all([
+      this.activityLogRepository.findLoggedDates(userId, today),
+      this.routineLogRepository.findLoggedDates(userId, today),
+    ]);
+    const loggedDays = new Set([...activityDates, ...routineDates]);
+
+    let cursor = parseDateOnly(today);
+    if (!loggedDays.has(today)) cursor = addDaysUTC(cursor, -1);
 
     let streak = 0;
-    let cursor = todayDate;
-    for (;;) {
-      const cursorDateOnly = formatDateOnly(cursor);
-      if (!daysWithLogs.has(cursorDateOnly)) break;
+    while (loggedDays.has(formatDateOnly(cursor))) {
       streak += 1;
       cursor = addDaysUTC(cursor, -1);
     }
@@ -107,22 +110,19 @@ export class GetHomeSummaryUseCase {
     currentYear: number,
     yearsWithFinance: number[],
   ): Promise<HomeSummary['annualBalance']> {
-    if (!yearsWithFinance.includes(currentYear)) {
+    const currentFlow = await this.getSavingsSummaryUseCase.yearFlow(userId, currentYear);
+    if (currentFlow.income === 0 && currentFlow.expense === 0) {
       return { year: currentYear, amount: 0, growthPercentVsPreviousYear: null, byYear: [], hasData: false };
     }
 
     const otherYears = yearsWithFinance.filter((year) => year !== currentYear).slice(0, 3);
-    const yearsToFetch = [currentYear, ...otherYears];
-
-    const totals = await Promise.all(
-      yearsToFetch.map(async (year) => {
-        const [income, expense] = await Promise.all([
-          this.moneyEntryRepository.sumByUserTypeAndYear(userId, 'income', year),
-          this.moneyEntryRepository.sumByUserTypeAndYear(userId, 'expense', year),
-        ]);
-        return { year, amount: income - expense };
-      }),
+    const previousTotals = await Promise.all(
+      otherYears.map(async (year) => ({
+        year,
+        amount: accumulatedSavings([await this.getSavingsSummaryUseCase.yearFlow(userId, year)]),
+      })),
     );
+    const totals = [{ year: currentYear, amount: accumulatedSavings([currentFlow]) }, ...previousTotals];
 
     const current = totals[0]!;
     const previous = totals[1] ?? null;

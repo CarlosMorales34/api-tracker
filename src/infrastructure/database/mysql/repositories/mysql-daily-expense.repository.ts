@@ -8,6 +8,7 @@ interface DailyExpenseRow extends RowDataPacket {
   name: string;
   amount: number;
   expense_date: string;
+  category_id?: string | null;
 }
 
 interface SumRow extends RowDataPacket {
@@ -19,15 +20,28 @@ export class MysqlDailyExpenseRepository implements DailyExpenseRepository {
 
   async save(expense: DailyExpense): Promise<void> {
     const json = expense.toJSON();
+    const columns = ['id', 'user_id', 'name', 'amount', 'expense_date'];
+    const values: unknown[] = [json.id, expense.userId, json.name, json.amount, json.expenseDate];
+    // Named only when set, so saving keeps working before migration 042.
+    if (json.categoryId) {
+      columns.push('category_id');
+      values.push(json.categoryId);
+    }
     await this.pool.query(
-      'INSERT INTO daily_expenses (id, user_id, name, amount, expense_date) VALUES (?, ?, ?, ?, ?)',
-      [json.id, expense.userId, json.name, json.amount, json.expenseDate],
+      `INSERT INTO daily_expenses (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+      values,
     );
   }
 
   async update(expense: DailyExpense): Promise<void> {
     const json = expense.toJSON();
-    await this.pool.query('UPDATE daily_expenses SET name = ?, amount = ? WHERE id = ?', [json.name, json.amount, json.id]);
+    const assignments = ['name = ?', 'amount = ?'];
+    const values: unknown[] = [json.name, json.amount];
+    if (expense.categoryId !== undefined) {
+      assignments.push('category_id = ?');
+      values.push(expense.categoryId);
+    }
+    await this.pool.query(`UPDATE daily_expenses SET ${assignments.join(', ')} WHERE id = ?`, [...values, json.id]);
   }
 
   async findById(id: string): Promise<DailyExpense | null> {
@@ -72,6 +86,7 @@ export class MysqlDailyExpenseRepository implements DailyExpenseRepository {
       name: row.name,
       amount: row.amount,
       expenseDate: row.expense_date,
+      categoryId: row.category_id,
     });
   }
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Pool, RowDataPacket } from 'mysql2/promise';
+import { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { ActivityLog, ActivityLogDetail } from '../../../../domain/entities/activity-log.entity';
 import { ActivityLogRepository, ActivityLogTime, ManualActivityTimeEntry } from '../../../../domain/repositories/activity-log.repository';
 import { durationHours } from '../../../../shared/utils/analytics-calculations';
@@ -89,6 +89,18 @@ export class MysqlActivityLogRepository implements ActivityLogRepository {
       hours: row.hours,
       note: row.note,
     }));
+  }
+
+  async findLoggedDates(userId: string, upTo: string): Promise<string[]> {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT DISTINCT al.log_date AS log_date
+       FROM activity_logs al
+       INNER JOIN activities a ON a.id = al.activity_id
+       INNER JOIN activity_categories ac ON ac.id = a.category_id
+       WHERE ac.user_id = ? AND al.log_date <= ?`,
+      [userId, upTo],
+    );
+    return rows.map((row) => dateOnly(row.log_date));
   }
 
   async findDetailedByUserAndDateRange(userId: string, from: string, to: string): Promise<ActivityLogDetail[]> {
@@ -200,14 +212,38 @@ export class MysqlActivityLogRepository implements ActivityLogRepository {
 
   // Reemplaza solo el subconjunto de entradas identificado por `scope`
   // (manuales, o las de una rutina puntual) dejando las demás intactas, y
-  // recalcula activity_logs.hours como la suma de TODO lo que quede.
+  // recalcula activity_logs.hours como la suma de TODO lo que quede. Todo en una
+  // transacción que bloquea la actividad, para que dos guardados seguidos no se
+  // pisen.
   private async replaceTimes(
     activityId: string,
     logDate: string,
     times: { start: string; end: string }[],
     scope: { source: 'manual' } | { source: 'routine'; routineId: string },
   ): Promise<void> {
-    const [existingRows] = await this.pool.query<ActivityLogIdRow[]>(
+    const connection = await this.pool.getConnection();
+    try {
+      await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      await connection.beginTransaction();
+      await connection.query('SELECT id FROM activities WHERE id = ? FOR UPDATE', [activityId]);
+      await this.writeTimes(connection, activityId, logDate, times, scope);
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  }
+
+  private async writeTimes(
+    connection: PoolConnection,
+    activityId: string,
+    logDate: string,
+    times: { start: string; end: string }[],
+    scope: { source: 'manual' } | { source: 'routine'; routineId: string },
+  ): Promise<void> {
+    const [existingRows] = await connection.query<ActivityLogIdRow[]>(
       'SELECT id FROM activity_logs WHERE activity_id = ? AND log_date = ? LIMIT 1',
       [activityId, logDate],
     );
@@ -216,15 +252,15 @@ export class MysqlActivityLogRepository implements ActivityLogRepository {
     if (!logId) {
       if (times.length === 0) return;
       logId = randomUUID();
-      await this.pool.query('INSERT INTO activity_logs (id, activity_id, log_date, hours) VALUES (?, ?, ?, 0)', [
+      await connection.query('INSERT INTO activity_logs (id, activity_id, log_date, hours) VALUES (?, ?, ?, 0)', [
         logId,
         activityId,
         logDate,
       ]);
     } else if (scope.source === 'manual') {
-      await this.pool.query("DELETE FROM activity_log_times WHERE activity_log_id = ? AND source = 'manual'", [logId]);
+      await connection.query("DELETE FROM activity_log_times WHERE activity_log_id = ? AND source = 'manual'", [logId]);
     } else {
-      await this.pool.query(
+      await connection.query(
         "DELETE FROM activity_log_times WHERE activity_log_id = ? AND source = 'routine' AND source_routine_id = ?",
         [logId, scope.routineId],
       );
@@ -232,28 +268,28 @@ export class MysqlActivityLogRepository implements ActivityLogRepository {
 
     for (let index = 0; index < times.length; index += 1) {
       const time = times[index]!;
-      await this.pool.query(
+      await connection.query(
         `INSERT INTO activity_log_times (id, activity_log_id, start_time, end_time, sort_order, source, source_routine_id)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [randomUUID(), logId, time.start, time.end, index, scope.source, scope.source === 'routine' ? scope.routineId : null],
       );
     }
 
-    await this.recomputeHours(logId);
+    await this.recomputeHours(connection, logId);
   }
 
   // Suma la duración de todas las entradas restantes (manuales + de rutina)
   // y la persiste en activity_logs.hours -- todo lo que ya lee ese campo
   // (Registro Semanal, dashboard, Home) sigue funcionando sin cambios. Si no
   // queda ninguna entrada, borra el activity_log entero.
-  private async recomputeHours(logId: string): Promise<void> {
-    const [rows] = await this.pool.query<RowDataPacket[]>(
+  private async recomputeHours(connection: PoolConnection, logId: string): Promise<void> {
+    const [rows] = await connection.query<RowDataPacket[]>(
       'SELECT start_time, end_time FROM activity_log_times WHERE activity_log_id = ?',
       [logId],
     );
 
     if (rows.length === 0) {
-      await this.pool.query('DELETE FROM activity_logs WHERE id = ?', [logId]);
+      await connection.query('DELETE FROM activity_logs WHERE id = ?', [logId]);
       return;
     }
 
@@ -265,6 +301,6 @@ export class MysqlActivityLogRepository implements ActivityLogRepository {
         ) * 100,
       ) / 100;
 
-    await this.pool.query('UPDATE activity_logs SET hours = ? WHERE id = ?', [totalHours, logId]);
+    await connection.query('UPDATE activity_logs SET hours = ? WHERE id = ?', [totalHours, logId]);
   }
 }

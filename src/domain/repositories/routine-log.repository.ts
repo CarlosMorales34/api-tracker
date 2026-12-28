@@ -24,6 +24,9 @@ export interface RoutineLogRepository {
   // en un solo viaje, en vez de una query por rutina.
   findTimesByRoutineIdsAndDate(routineIds: string[], logDate: string): Promise<Map<string, RoutineLogTime[]>>;
   findTimesByUserAndDateRange(userId: string, from: string, to: string): Promise<ManualRoutineTimeEntry[]>;
+  // Every day up to `upTo` with a routine time (with or without end, linked or
+  // not), one entry per day.
+  findLoggedDates(userId: string, upTo: string): Promise<string[]>;
   // times vacío borra el registro del día (routine_logs + routine_log_times
   // vía ON DELETE CASCADE); si no, reemplaza los rangos existentes por los nuevos.
   upsert(routineId: string, logDate: string, times: RoutineLogTime[]): Promise<void>;

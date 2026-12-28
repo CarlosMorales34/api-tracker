@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { ActivitySuggestion } from '../../../domain/entities/activity-suggestion.entity';
-import { NotFoundError } from '../../../domain/errors/domain.error';
+import { DomainError, NotFoundError } from '../../../domain/errors/domain.error';
 import { ActivityRepository } from '../../../domain/repositories/activity.repository';
 import { ActivitySuggestionRepository } from '../../../domain/repositories/activity-suggestion.repository';
 import { SuggestionFeedbackRepository } from '../../../domain/repositories/suggestion-feedback.repository';
-import { parseDateOnly } from '../../../shared/utils/week';
+import { parseDateOnly, todayDateOnly } from '../../../shared/utils/week';
 import { CreateFixedRoutineUseCase } from '../fixed-routine/create-fixed-routine.use-case';
 import { PutRoutineLogUseCase } from '../fixed-routine/put-routine-log.use-case';
 import { UpdateFixedRoutineUseCase } from '../fixed-routine/update-fixed-routine.use-case';
@@ -38,6 +38,16 @@ function asTimeOrNull(value: unknown, fallback: string | null): string | null {
   return typeof value === 'string' && /^\d{2}:\d{2}$/.test(value) ? value : fallback;
 }
 
+// Other usual blocks of the day the user is filling in along with the first one.
+function asBlocks(value: unknown): { start: string; end: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 7).flatMap((block) => {
+    const start = asTimeOrNull((block as { start?: unknown })?.start, null);
+    const end = asTimeOrNull((block as { end?: unknown })?.end, null);
+    return start && end ? [{ start, end }] : [];
+  });
+}
+
 function asDateOrNull(value: unknown): string | null {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 }
@@ -61,7 +71,12 @@ export class AcceptSuggestionUseCase {
     private readonly putRoutineLogUseCase: PutRoutineLogUseCase,
   ) {}
 
-  async execute(userId: string, suggestionId: string, input: AcceptSuggestionInput): Promise<void> {
+  async execute(
+    userId: string,
+    suggestionId: string,
+    input: AcceptSuggestionInput,
+    today: string = todayDateOnly(),
+  ): Promise<void> {
     const suggestion = await this.activitySuggestionRepository.findById(suggestionId);
     if (!suggestion || suggestion.userId !== userId) {
       throw new NotFoundError('ActivitySuggestion', suggestionId);
@@ -69,6 +84,13 @@ export class AcceptSuggestionUseCase {
 
     const originalValues = suggestion.suggestedValuesSnapshot();
     const finalValues = input.finalValues;
+    // The times are written last, so a future date has to be refused up front:
+    // otherwise the suggestion and the routine would already be saved.
+    const logDate = asDateOrNull(finalValues?.logDate);
+    const writesRoutine = suggestion.suggestionType === 'create_routine' || suggestion.suggestionType === 'update_routine';
+    if (writesRoutine && logDate && logDate > today) {
+      throw new DomainError('Cannot log times on a future date');
+    }
     const hasChanges =
       finalValues !== undefined &&
       Object.keys(finalValues).some((key) =>
@@ -84,9 +106,9 @@ export class AcceptSuggestionUseCase {
     await this.activitySuggestionRepository.updateStatus(suggestion.id, suggestion.status);
 
     if (suggestion.suggestionType === 'create_routine') {
-      await this.createRoutineFromSuggestion(userId, suggestion, finalValues ?? {});
+      await this.createRoutineFromSuggestion(userId, suggestion, finalValues ?? {}, today);
     } else if (suggestion.suggestionType === 'update_routine') {
-      await this.updateRoutineFromSuggestion(userId, suggestion, finalValues ?? {});
+      await this.updateRoutineFromSuggestion(userId, suggestion, finalValues ?? {}, today);
     }
 
     await this.suggestionFeedbackRepository.save({
@@ -104,6 +126,7 @@ export class AcceptSuggestionUseCase {
     userId: string,
     suggestion: ActivitySuggestion,
     overrides: Record<string, unknown>,
+    today: string,
   ): Promise<void> {
     const activityId = suggestion.activityId;
     if (!activityId) return; // no debería ocurrir para este tipo, pero por seguridad no crea nada a ciegas
@@ -122,13 +145,14 @@ export class AcceptSuggestionUseCase {
       startDate: asStringOrNull(overrides.suggestedStartDate, snapshot.suggestedStartDate as string | null),
       endDate: asStringOrNull(overrides.suggestedEndDate, snapshot.suggestedEndDate as string | null),
     });
-    await this.applySuggestedTimeForDate(userId, routine.id, suggestion, overrides);
+    await this.applySuggestedTimeForDate(userId, routine.id, suggestion, overrides, today);
   }
 
   private async updateRoutineFromSuggestion(
     userId: string,
     suggestion: ActivitySuggestion,
     overrides: Record<string, unknown>,
+    today: string,
   ): Promise<void> {
     const routineId = suggestion.routineId;
     if (!routineId) return; // no debería ocurrir para este tipo, pero por seguridad no toca nada a ciegas
@@ -137,7 +161,7 @@ export class AcceptSuggestionUseCase {
     await this.updateFixedRoutineUseCase.execute(userId, routineId, {
       weekdays: asWeekdaysOrNull(overrides.suggestedDays, snapshot.suggestedDays as number[] | null),
     });
-    await this.applySuggestedTimeForDate(userId, routineId, suggestion, overrides);
+    await this.applySuggestedTimeForDate(userId, routineId, suggestion, overrides, today);
   }
 
   private async applySuggestedTimeForDate(
@@ -145,6 +169,7 @@ export class AcceptSuggestionUseCase {
     routineId: string,
     suggestion: ActivitySuggestion,
     overrides: Record<string, unknown>,
+    today: string,
   ): Promise<void> {
     const snapshot = suggestion.suggestedValuesSnapshot();
     const logDate = asDateOrNull(overrides.logDate);
@@ -153,6 +178,9 @@ export class AcceptSuggestionUseCase {
     if (!logDate || !start || !end) return;
     const suggestedDays = snapshot.suggestedDays as number[] | null;
     if (suggestedDays && !suggestedDays.includes(parseDateOnly(logDate).getUTCDay())) return;
-    await this.putRoutineLogUseCase.execute(userId, routineId, logDate, [{ start, end }]);
+    await this.putRoutineLogUseCase.execute(userId, routineId, logDate, [
+      { start, end },
+      ...asBlocks(overrides.additionalBlocks),
+    ], today);
   }
 }

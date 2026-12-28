@@ -49,6 +49,18 @@ export class MysqlRoutineLogRepository implements RoutineLogRepository {
     }));
   }
 
+  async findLoggedDates(userId: string, upTo: string): Promise<string[]> {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT DISTINCT rl.log_date AS log_date
+       FROM routine_logs rl
+       INNER JOIN fixed_routines fr ON fr.id = rl.routine_id
+       INNER JOIN routine_log_times rlt ON rlt.routine_log_id = rl.id
+       WHERE fr.user_id = ? AND rl.log_date <= ?`,
+      [userId, upTo],
+    );
+    return rows.map((row) => dateOnly(row.log_date));
+  }
+
   async findTimesByRoutineAndDate(routineId: string, logDate: string): Promise<RoutineLogTime[]> {
     const result = await this.findTimesByRoutineIdsAndDate([routineId], logDate);
     return result.get(routineId) ?? [];
@@ -76,34 +88,48 @@ export class MysqlRoutineLogRepository implements RoutineLogRepository {
   }
 
   async upsert(routineId: string, logDate: string, times: RoutineLogTime[]): Promise<void> {
-    if (times.length === 0) {
-      await this.pool.query('DELETE FROM routine_logs WHERE routine_id = ? AND log_date = ?', [routineId, logDate]);
-      return;
-    }
+    const connection = await this.pool.getConnection();
+    try {
+      // Sin gap locks, y con la rutina bloqueada: dos guardados seguidos (salir
+      // del campo inicio y luego del de fin) corren uno tras otro.
+      await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+      await connection.beginTransaction();
+      await connection.query('SELECT id FROM fixed_routines WHERE id = ? FOR UPDATE', [routineId]);
 
-    const [existingRows] = await this.pool.query<RoutineLogIdRow[]>(
-      'SELECT id FROM routine_logs WHERE routine_id = ? AND log_date = ? LIMIT 1',
-      [routineId, logDate],
-    );
-    let logId = existingRows[0]?.id;
+      if (times.length === 0) {
+        await connection.query('DELETE FROM routine_logs WHERE routine_id = ? AND log_date = ?', [routineId, logDate]);
+      } else {
+        const [existingRows] = await connection.query<RoutineLogIdRow[]>(
+          'SELECT id FROM routine_logs WHERE routine_id = ? AND log_date = ? LIMIT 1',
+          [routineId, logDate],
+        );
+        let logId = existingRows[0]?.id;
 
-    if (!logId) {
-      logId = randomUUID();
-      await this.pool.query('INSERT INTO routine_logs (id, routine_id, log_date) VALUES (?, ?, ?)', [
-        logId,
-        routineId,
-        logDate,
-      ]);
-    } else {
-      await this.pool.query('DELETE FROM routine_log_times WHERE routine_log_id = ?', [logId]);
-    }
+        if (!logId) {
+          logId = randomUUID();
+          await connection.query('INSERT INTO routine_logs (id, routine_id, log_date) VALUES (?, ?, ?)', [
+            logId,
+            routineId,
+            logDate,
+          ]);
+        } else {
+          await connection.query('DELETE FROM routine_log_times WHERE routine_log_id = ?', [logId]);
+        }
 
-    for (let index = 0; index < times.length; index += 1) {
-      const time = times[index]!;
-      await this.pool.query(
-        'INSERT INTO routine_log_times (id, routine_log_id, start_time, end_time, sort_order) VALUES (?, ?, ?, ?, ?)',
-        [randomUUID(), logId, time.start, time.end, index],
-      );
+        for (let index = 0; index < times.length; index += 1) {
+          const time = times[index]!;
+          await connection.query(
+            'INSERT INTO routine_log_times (id, routine_log_id, start_time, end_time, sort_order) VALUES (?, ?, ?, ?, ?)',
+            [randomUUID(), logId, time.start, time.end, index],
+          );
+        }
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
   }
 }

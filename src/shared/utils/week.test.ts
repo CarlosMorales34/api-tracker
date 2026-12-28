@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   addDaysUTC,
   formatDateOnly,
@@ -9,6 +9,7 @@ import {
   getYearWeek1Start,
   isValidDateOnly,
   parseDateOnly,
+  resolveUserToday,
 } from './week';
 
 describe('week.ts', () => {
@@ -61,5 +62,32 @@ describe('week.ts', () => {
     expect(isValidDateOnly('2026-02-30')).toBe(false);
     expect(isValidDateOnly('2026-09-10')).toBe(true);
     expect(isValidDateOnly('not-a-date')).toBe(false);
+  });
+});
+
+describe('resolveUserToday', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // 05:30 UTC on the 28th: still the 27th at 23:30 in Mexico City.
+  const lateNight = () => vi.useFakeTimers({ now: new Date('2026-12-28T05:30:00Z') });
+
+  it('uses the Mexico City day, not the UTC one, when the device says nothing', () => {
+    lateNight();
+    expect(resolveUserToday()).toBe('2026-12-27');
+  });
+
+  it('trusts a device date within a day of the app date', () => {
+    lateNight();
+    expect(resolveUserToday('2026-12-28')).toBe('2026-12-28');
+    expect(resolveUserToday('2026-12-26')).toBe('2026-12-26');
+  });
+
+  it('ignores a device date that no timezone could have', () => {
+    lateNight();
+    expect(resolveUserToday('2026-12-29')).toBe('2026-12-27');
+    expect(resolveUserToday('2026-12-20')).toBe('2026-12-27');
+    expect(resolveUserToday('not-a-date')).toBe('2026-12-27');
   });
 });

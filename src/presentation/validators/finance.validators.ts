@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const moneyEntryRecurrenceSchema = z.enum(['unique', 'weekly', 'biweekly', 'monthly', 'yearly']);
+const moneyEntryRecurrenceSchema = z.enum(['unique', 'weekly', 'biweekly', 'semimonthly', 'monthly', 'yearly']);
 
 export const createMoneyEntrySchema = z.object({
   type: z.enum(['income', 'expense']),
@@ -47,4 +47,13 @@ export const updateMonthlyBudgetSchema = z.object({
   year: z.number().int().min(2000).max(2100),
   month: z.number().int().min(1).max(12),
   amount: z.number().min(0),
+});
+
+export const confirmExpectedIncomeSchema = z.object({
+  seriesKey: z.string().min(1).max(150),
+  date: z.string().date(),
+});
+
+export const dismissExpectedIncomeSchema = confirmExpectedIncomeSchema.extend({
+  scope: z.enum(['occurrence', 'series']),
 });

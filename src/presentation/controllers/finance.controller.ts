@@ -14,6 +14,9 @@ import { ReconcileWalletUseCase } from '../../application/use-cases/finance/reco
 import { GetMonthlyBudgetUseCase } from '../../application/use-cases/finance/get-monthly-budget.use-case';
 import { UpdateMonthlyBudgetUseCase } from '../../application/use-cases/finance/update-monthly-budget.use-case';
 import { GetSavingsSummaryUseCase } from '../../application/use-cases/finance/get-savings-summary.use-case';
+import { GetFinanceOutlookUseCase } from '../../application/use-cases/finance/get-finance-outlook.use-case';
+import { ConfirmExpectedIncomeUseCase } from '../../application/use-cases/finance/confirm-expected-income.use-case';
+import { DismissExpectedIncomeUseCase } from '../../application/use-cases/finance/dismiss-expected-income.use-case';
 import { isValidDateOnly } from '../../shared/utils/week';
 
 export class FinanceController {
@@ -33,6 +36,9 @@ export class FinanceController {
     private readonly getMonthlyBudgetUseCase: GetMonthlyBudgetUseCase,
     private readonly updateMonthlyBudgetUseCase: UpdateMonthlyBudgetUseCase,
     private readonly getSavingsSummaryUseCase: GetSavingsSummaryUseCase,
+    private readonly getFinanceOutlookUseCase: GetFinanceOutlookUseCase,
+    private readonly confirmExpectedIncomeUseCase: ConfirmExpectedIncomeUseCase,
+    private readonly dismissExpectedIncomeUseCase: DismissExpectedIncomeUseCase,
   ) {}
 
   getSettings = async (req: Request, res: Response): Promise<void> => {
@@ -144,5 +150,19 @@ export class FinanceController {
     }
     const summary = await this.getSavingsSummaryUseCase.execute(req.user!.id, year);
     res.status(200).json(summary);
+  };
+
+  getOutlook = async (req: Request, res: Response): Promise<void> => {
+    res.status(200).json(await this.getFinanceOutlookUseCase.execute(req.user!.id));
+  };
+
+  confirmExpectedIncome = async (req: Request, res: Response): Promise<void> => {
+    const { seriesKey, date } = req.body;
+    res.status(200).json(await this.confirmExpectedIncomeUseCase.execute(req.user!.id, seriesKey, date));
+  };
+
+  dismissExpectedIncome = async (req: Request, res: Response): Promise<void> => {
+    const { seriesKey, date, scope } = req.body;
+    res.status(200).json(await this.dismissExpectedIncomeUseCase.execute(req.user!.id, seriesKey, date, scope));
   };
 }

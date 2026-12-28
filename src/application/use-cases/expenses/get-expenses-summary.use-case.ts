@@ -3,6 +3,7 @@ import { MoneyEntryRepository } from '../../../domain/repositories/money-entry.r
 import { DailyExpenseRepository } from '../../../domain/repositories/daily-expense.repository';
 import { FixedMonthlyExpenseRepository } from '../../../domain/repositories/fixed-monthly-expense.repository';
 import { FinanceSettingsRepository } from '../../../domain/repositories/finance-settings.repository';
+import { ChargeDueFixedExpensesUseCase } from './charge-due-fixed-expenses.use-case';
 import { formatDateOnly, getWeekRange, parseDateOnly, todayDateOnly } from '../../../shared/utils/week';
 
 export interface ExpensesSummary {
@@ -21,6 +22,7 @@ export class GetExpensesSummaryUseCase {
     private readonly dailyExpenseRepository: DailyExpenseRepository,
     private readonly fixedMonthlyExpenseRepository: FixedMonthlyExpenseRepository,
     private readonly financeSettingsRepository: FinanceSettingsRepository,
+    private readonly chargeDueFixedExpenses: ChargeDueFixedExpensesUseCase,
   ) {}
 
   async execute(userId: string, date?: string): Promise<ExpensesSummary> {
@@ -29,6 +31,9 @@ export class GetExpensesSummaryUseCase {
     const year = parsed.getUTCFullYear();
     const month = parsed.getUTCMonth() + 1;
     const { start, end } = getWeekRange(parsed);
+
+    // Antes de leer la cartera: abrir Gastos también cobra lo que ya venció.
+    await this.chargeDueFixedExpenses.execute(userId);
 
     const [monthIncome, monthDailyTotal, fixedTotal, weekTotal, settings] = await Promise.all([
       this.moneyEntryRepository.sumByUserTypeAndMonth(userId, 'income', year, month),

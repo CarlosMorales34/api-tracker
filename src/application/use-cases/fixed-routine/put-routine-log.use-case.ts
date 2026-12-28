@@ -2,6 +2,7 @@ import { FixedRoutineRepository } from '../../../domain/repositories/fixed-routi
 import { RoutineLogRepository, RoutineLogTime } from '../../../domain/repositories/routine-log.repository';
 import { ActivityLogRepository } from '../../../domain/repositories/activity-log.repository';
 import { DomainError, NotFoundError } from '../../../domain/errors/domain.error';
+import { todayDateOnly } from '../../../shared/utils/week';
 
 export class PutRoutineLogUseCase {
   constructor(
@@ -10,7 +11,13 @@ export class PutRoutineLogUseCase {
     private readonly activityLogRepository: ActivityLogRepository,
   ) {}
 
-  async execute(userId: string, routineId: string, logDate: string, times: RoutineLogTime[]): Promise<RoutineLogTime[]> {
+  async execute(
+    userId: string,
+    routineId: string,
+    logDate: string,
+    times: RoutineLogTime[],
+    today: string = todayDateOnly(),
+  ): Promise<RoutineLogTime[]> {
     const routine = await this.fixedRoutineRepository.findById(routineId);
     if (!routine || routine.userId !== userId) {
       throw new NotFoundError('FixedRoutine', routineId);
@@ -18,6 +25,11 @@ export class PutRoutineLogUseCase {
 
     if (routine.type === 'single' && times.length > 1) {
       throw new DomainError('A "single" routine accepts at most one time entry');
+    }
+
+    // Cualquier día pasado se puede llenar o corregir; uno futuro solo vaciar.
+    if (times.length > 0 && logDate > today) {
+      throw new DomainError('Cannot log times on a future date');
     }
 
     await this.routineLogRepository.upsert(routineId, logDate, times);

@@ -3,7 +3,7 @@ import { FinanceAdjustment } from '../entities/finance-adjustment.entity';
 
 export interface CreditCardRepository {
   save(card: CreditCard): Promise<void>;
-  // Solo name/creditLimit/dueDay -- corregir amountOwed pasa por
+  // Solo name/creditLimit/dueDay/cutOffDay -- corregir amountOwed pasa por
   // reconcileAmountOwed para dejar rastro auditable.
   update(card: CreditCard): Promise<void>;
   findById(id: string): Promise<CreditCard | null>;

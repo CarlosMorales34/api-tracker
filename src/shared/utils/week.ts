@@ -75,6 +75,16 @@ export function todayDateOnly(): string {
   return todayFormatter.format(new Date());
 }
 
+// "Hoy" para quien hace la petición: su dispositivo manda su fecha de
+// calendario local. Solo se le cree si está a un día o menos de la de México
+// (ningún timezone queda más lejos); si no, manda la de la app.
+export function resolveUserToday(deviceDate?: string): string {
+  const appToday = todayDateOnly();
+  if (!deviceDate || !isValidDateOnly(deviceDate)) return appToday;
+  const offsetMs = parseDateOnly(deviceDate).getTime() - parseDateOnly(appToday).getTime();
+  return Math.abs(offsetMs) <= 86400000 ? deviceDate : appToday;
+}
+
 export function isValidDateOnly(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = parseDateOnly(value);

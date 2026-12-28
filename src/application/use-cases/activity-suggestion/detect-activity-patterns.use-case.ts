@@ -3,13 +3,19 @@ import { ActivityLogRepository } from '../../../domain/repositories/activity-log
 import { SUGGESTION_THRESHOLDS } from '../../../shared/config/suggestion-thresholds';
 import {
   ManualTimeSample,
-  buildScheduleEstimate,
+  TimeBlock,
+  buildBlockScheduleEstimates,
   detectWeekdayFrequency,
   formatMinutesAsHHMM,
   hasMinimumEvidence,
   parseHHMMToMinutes,
+  toTimeBlock,
 } from '../../../shared/utils/activity-pattern-calculations';
 import { addDaysUTC, formatDateOnly, getWeekStart, parseDateOnly, todayDateOnly } from '../../../shared/utils/week';
+
+// The pattern's times are those of the first block of the day; `blocks` lists
+// every usual block so the form can be filled in one go.
+export type DetectedActivityPattern = ActivityPattern & { blocks: TimeBlock[] };
 
 interface ActivityGroup {
   activityName: string;
@@ -27,7 +33,7 @@ interface ActivityGroup {
 export class DetectActivityPatternsUseCase {
   constructor(private readonly activityLogRepository: ActivityLogRepository) {}
 
-  async execute(userId: string): Promise<ActivityPattern[]> {
+  async execute(userId: string): Promise<DetectedActivityPattern[]> {
     const today = todayDateOnly();
     const todayDate = parseDateOnly(today);
     const lookbackWeeks = SUGGESTION_THRESHOLDS.PATTERN_LOOKBACK_WEEKS;
@@ -53,7 +59,7 @@ export class DetectActivityPatternsUseCase {
       byActivity.set(entry.activityId, group);
     }
 
-    const patterns: ActivityPattern[] = [];
+    const patterns: DetectedActivityPattern[] = [];
     for (const [activityId, group] of byActivity) {
       const frequencies = detectWeekdayFrequency(group.samples, lookbackWeeks);
       const strongWeekdays = frequencies.filter((freq) => hasMinimumEvidence(freq.sampleCount, freq.distinctWeeks));
@@ -61,7 +67,8 @@ export class DetectActivityPatternsUseCase {
 
       const weekdaySet = new Set(strongWeekdays.map((freq) => freq.weekday));
       const relevantSamples = group.samples.filter((sample) => weekdaySet.has(sample.weekday));
-      const estimate = buildScheduleEstimate(relevantSamples);
+      const estimates = buildBlockScheduleEstimates(relevantSamples);
+      const estimate = estimates[0]!;
 
       const matchRatio = strongWeekdays.reduce((sum, freq) => sum + freq.matchRatio, 0) / strongWeekdays.length;
       const lastSeenDaysAgo = Math.min(...relevantSamples.map((sample) => sample.daysAgo));
@@ -81,6 +88,7 @@ export class DetectActivityPatternsUseCase {
         lastSeenDaysAgo,
         startDispersionMinutes: estimate.startDispersionMinutes,
         durationDispersionMinutes: estimate.durationDispersionMinutes,
+        blocks: estimates.map(toTimeBlock),
       });
     }
 

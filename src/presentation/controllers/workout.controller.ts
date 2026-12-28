@@ -7,6 +7,8 @@ import { GetWorkoutPerformanceUseCase } from '../../application/use-cases/workou
 import { GetTrainingStreakUseCase } from '../../application/use-cases/workout/get-training-streak.use-case';
 import { GetTrainingSettingsUseCase } from '../../application/use-cases/workout/get-training-settings.use-case';
 import { UpdateTrainingSettingsUseCase } from '../../application/use-cases/workout/update-training-settings.use-case';
+import { GetLastExercisePerformanceUseCase } from '../../application/use-cases/workout/get-last-exercise-performance.use-case';
+import { GetExerciseRecordsUseCase } from '../../application/use-cases/workout/get-exercise-records.use-case';
 import { isValidDateOnly } from '../../shared/utils/week';
 
 export class WorkoutController {
@@ -19,6 +21,8 @@ export class WorkoutController {
     private readonly getTrainingStreakUseCase: GetTrainingStreakUseCase,
     private readonly getTrainingSettingsUseCase: GetTrainingSettingsUseCase,
     private readonly updateTrainingSettingsUseCase: UpdateTrainingSettingsUseCase,
+    private readonly getLastExercisePerformanceUseCase: GetLastExercisePerformanceUseCase,
+    private readonly getExerciseRecordsUseCase: GetExerciseRecordsUseCase,
   ) {}
 
   create = async (req: Request, res: Response): Promise<void> => {
@@ -64,7 +68,17 @@ export class WorkoutController {
     res.status(200).json(performance);
   };
 
-  getStreak = async (req: Request, res: Response): Promise<void> => {
+  getLastPerformance = async (req: Request, res: Response): Promise<void> => {
+    const entries = await this.getLastExercisePerformanceUseCase.execute(req.user!.id);
+    res.status(200).json(entries);
+  };
+
+  getRecords = async (req: Request, res: Response): Promise<void> => {
+    const records = await this.getExerciseRecordsUseCase.execute(req.user!.id);
+    res.status(200).json(records);
+  };
+
+  getStreak = async(req: Request, res: Response): Promise<void> => {
     const streak = await this.getTrainingStreakUseCase.execute(req.user!.id);
     res.status(200).json(streak);
   };

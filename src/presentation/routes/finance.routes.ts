@@ -4,9 +4,11 @@ import { IdempotencyRepository } from '../../domain/repositories/idempotency.rep
 import { idempotency } from '../middlewares/idempotency.middleware';
 import { validateBody } from '../middlewares/validate.middleware';
 import {
+  confirmExpectedIncomeSchema,
   createDebtPaymentSchema,
   createMoneyEntrySchema,
   createSavingsEntrySchema,
+  dismissExpectedIncomeSchema,
   putFinanceAnnualIncomeSchema,
   reconcileWalletSchema,
   updateFinanceSettingsSchema,
@@ -29,7 +31,7 @@ const CREATE_SAVINGS_ROUTE = 'finance-savings:create';
  *         type: { type: string, enum: [income, expense] }
  *         name: { type: string }
  *         amount: { type: number }
- *         recurrence: { type: string, enum: [unique, weekly, biweekly, monthly, yearly] }
+ *         recurrence: { type: string, enum: [unique, weekly, biweekly, semimonthly, monthly, yearly] }
  *         weekStartDate: { type: string, format: date }
  *     FinanceAnnualIncome:
  *       type: object
@@ -185,7 +187,7 @@ export function financeRoutes(
    *               amount: { type: number, exclusiveMinimum: 0 }
    *               recurrence:
    *                 type: string
-   *                 enum: [unique, weekly, biweekly, monthly, yearly]
+   *                 enum: [unique, weekly, biweekly, semimonthly, monthly, yearly]
    *                 default: unique
    *               weekStartDate: { type: string, format: date }
    *     responses:
@@ -223,7 +225,7 @@ export function financeRoutes(
    *             properties:
    *               name: { type: string, maxLength: 150 }
    *               amount: { type: number, exclusiveMinimum: 0 }
-   *               recurrence: { type: string, enum: [unique, weekly, biweekly, monthly, yearly] }
+   *               recurrence: { type: string, enum: [unique, weekly, biweekly, semimonthly, monthly, yearly] }
    *     responses:
    *       200:
    *         description: Entrada actualizada
@@ -543,6 +545,81 @@ export function financeRoutes(
    *         description: Access token faltante, inválido o expirado
    */
   router.get('/savings-summary', controller.getSavingsSummary);
+
+  /**
+   * @openapi
+   * /api/finance/outlook:
+   *   get:
+   *     tags: [Finance]
+   *     summary: Expected income, commitments before the next income and available money
+   *     description: available and perDay are null when something is missing (listed in `missing`). status is "unavailable" until migration 040 has run. Charges due fixed expenses first.
+   *     security:
+   *       - bearerAuth: []
+   *     responses:
+   *       200:
+   *         description: Outlook
+   *       401:
+   *         description: Access token faltante, inválido o expirado
+   */
+  router.get('/outlook', controller.getOutlook);
+
+  /**
+   * @openapi
+   * /api/finance/expected-income/confirm:
+   *   post:
+   *     tags: [Finance]
+   *     summary: Confirm a pending expected income (records it and adds it to the wallet, once)
+   *     security:
+   *       - bearerAuth: []
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [seriesKey, date]
+   *             properties:
+   *               seriesKey: { type: string }
+   *               date: { type: string, format: date }
+   *     responses:
+   *       200:
+   *         description: "{ alreadyConfirmed: boolean }"
+   *       400:
+   *         description: Not pending, other currency, or migration 040 missing
+   *       401:
+   *         description: Access token faltante, inválido o expirado
+   */
+  router.post('/expected-income/confirm', validateBody(confirmExpectedIncomeSchema), controller.confirmExpectedIncome);
+
+  /**
+   * @openapi
+   * /api/finance/expected-income/dismiss:
+   *   post:
+   *     tags: [Finance]
+   *     summary: Stop expecting an income ("no llegó" or "ya no lo espero")
+   *     description: occurrence skips that date only; series stops the income until it is recorded again. No money moves.
+   *     security:
+   *       - bearerAuth: []
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [seriesKey, date, scope]
+   *             properties:
+   *               seriesKey: { type: string }
+   *               date: { type: string, format: date }
+   *               scope: { type: string, enum: [occurrence, series] }
+   *     responses:
+   *       200:
+   *         description: "{ alreadyDismissed: boolean }"
+   *       400:
+   *         description: Not expected, or migration 043 missing
+   *       401:
+   *         description: Access token faltante, inválido o expirado
+   */
+  router.post('/expected-income/dismiss', validateBody(dismissExpectedIncomeSchema), controller.dismissExpectedIncome);
 
   return router;
 }

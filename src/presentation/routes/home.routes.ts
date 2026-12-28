@@ -50,6 +50,12 @@ export function homeRoutes(controller: HomeController, authenticateMiddleware: R
    *       conociéndote") según ese flag, no según el valor.
    *     security:
    *       - bearerAuth: []
+   *     parameters:
+   *       - in: header
+   *         name: X-Local-Date
+   *         required: false
+   *         description: Fecha local del dispositivo (YYYY-MM-DD); solo se acepta a un día de la fecha de Ciudad de México
+   *         schema: { type: string, format: date }
    *     responses:
    *       200:
    *         description: Resumen del home

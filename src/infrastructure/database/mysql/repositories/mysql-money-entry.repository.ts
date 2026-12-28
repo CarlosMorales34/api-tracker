@@ -1,6 +1,7 @@
 import { Pool, RowDataPacket } from 'mysql2/promise';
 import { MoneyEntry, MoneyEntryRecurrence, MoneyEntryType } from '../../../../domain/entities/money-entry.entity';
 import { MoneyEntryRepository } from '../../../../domain/repositories/money-entry.repository';
+import { DomainError } from '../../../../domain/errors/domain.error';
 
 interface MoneyEntryRow extends RowDataPacket {
   id: string;
@@ -20,8 +21,19 @@ interface SumRow extends RowDataPacket {
 export class MysqlMoneyEntryRepository implements MoneyEntryRepository {
   constructor(private readonly pool: Pool) {}
 
+  // Before migration 040 the column cannot hold 'semimonthly': say so instead of
+  // failing with a 500 (or silently storing '' outside strict mode).
+  private async assertRecurrenceSupported(recurrence: MoneyEntryRecurrence): Promise<void> {
+    if (recurrence !== 'semimonthly') return;
+    const [rows] = await this.pool.query<RowDataPacket[]>("SHOW COLUMNS FROM finance_entries LIKE 'recurrence'");
+    if (!String(rows[0]?.Type).includes("'semimonthly'")) {
+      throw new DomainError('La periodicidad de quincena (15 y último) aún no está disponible: falta la migración 040');
+    }
+  }
+
   async save(entry: MoneyEntry): Promise<void> {
     const json = entry.toJSON();
+    await this.assertRecurrenceSupported(json.recurrence);
     await this.pool.query(
       `INSERT INTO finance_entries (id, user_id, type, name, amount, recurrence, week_start_date, currency) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [json.id, entry.userId, json.type, json.name, json.amount, json.recurrence, json.weekStartDate, json.currency],
@@ -30,6 +42,7 @@ export class MysqlMoneyEntryRepository implements MoneyEntryRepository {
 
   async update(entry: MoneyEntry): Promise<void> {
     const json = entry.toJSON();
+    await this.assertRecurrenceSupported(json.recurrence);
     await this.pool.query('UPDATE finance_entries SET name = ?, amount = ?, recurrence = ? WHERE id = ?', [
       json.name,
       json.amount,

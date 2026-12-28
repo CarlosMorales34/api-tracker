@@ -3,7 +3,12 @@ import { ActivityController } from '../controllers/activity.controller';
 import { IdempotencyRepository } from '../../domain/repositories/idempotency.repository';
 import { idempotency } from '../middlewares/idempotency.middleware';
 import { validateBody } from '../middlewares/validate.middleware';
-import { createActivitySchema, putDailyFeedbackSchema, reorderActivitiesSchema } from '../validators/activity.validators';
+import {
+  createActivitySchema,
+  putActivityGoalSchema,
+  putDailyFeedbackSchema,
+  reorderActivitiesSchema,
+} from '../validators/activity.validators';
 import { putActivityLogSchema } from '../validators/activity-log.validators';
 
 const CREATE_ACTIVITY_ROUTE = 'activities:create';
@@ -170,6 +175,11 @@ export function activityRoutes(
    *         name: id
    *         required: true
    *         schema: { type: string, format: uuid }
+   *       - in: header
+   *         name: X-Local-Date
+   *         required: false
+   *         description: Fecha local del dispositivo (YYYY-MM-DD); solo se acepta a un día de la fecha de Ciudad de México
+   *         schema: { type: string, format: date }
    *     requestBody:
    *       required: true
    *       content:
@@ -201,7 +211,7 @@ export function activityRoutes(
    *                   type: array
    *                   items: { $ref: '#/components/schemas/ActivityLogTime' }
    *       400:
-   *         description: Body inválido
+   *         description: Body inválido; o fecha futura al registrar horarios (vaciar un día futuro sí se permite)
    *       401:
    *         description: Access token faltante, inválido o expirado
    *       404:
@@ -333,6 +343,52 @@ export function activityRoutes(
    *         description: id no existe o no pertenece al usuario autenticado
    */
   router.delete('/:id', controller.delete);
+
+  /**
+   * @openapi
+   * /api/activities/goals:
+   *   get:
+   *     tags: [Activities]
+   *     summary: Metas semanales de las actividades del usuario autenticado
+   *     description: available=false mientras no se haya aplicado la migración 039.
+   *     security:
+   *       - bearerAuth: []
+   *     responses:
+   *       200:
+   *         description: "{ available, goals: [{ activityId, weeklyHours, restDays }] }"
+   *       401:
+   *         description: Access token faltante, inválido o expirado
+   * /api/activities/{id}/goal:
+   *   put:
+   *     tags: [Activities]
+   *     summary: Guardar o quitar la meta semanal de una actividad propia
+   *     security:
+   *       - bearerAuth: []
+   *     parameters:
+   *       - in: path
+   *         name: id
+   *         required: true
+   *         schema: { type: string, format: uuid }
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [weeklyHours, restDays]
+   *             properties:
+   *               weeklyHours: { type: number, nullable: true, description: null quita la meta }
+   *               restDays: { type: array, maxItems: 6, items: { type: integer, minimum: 0, maximum: 6 } }
+   *     responses:
+   *       204:
+   *         description: Meta guardada
+   *       400:
+   *         description: Body inválido, o las metas todavía no están disponibles
+   *       404:
+   *         description: id no existe o no pertenece al usuario autenticado
+   */
+  router.get('/goals', controller.listGoals);
+  router.put('/:id/goal', validateBody(putActivityGoalSchema), controller.putGoal);
 
   return router;
 }

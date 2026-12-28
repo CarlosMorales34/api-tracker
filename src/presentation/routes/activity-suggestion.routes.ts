@@ -20,6 +20,7 @@ import { acceptSuggestionSchema, updateSuggestionSettingsSchema } from '../valid
  *         suggestedStartTime: { type: string, nullable: true, example: '09:00' }
  *         suggestedEndTime: { type: string, nullable: true, example: '17:30' }
  *         suggestedDurationMinutes: { type: integer, nullable: true }
+ *         additionalBlocks: { type: array, description: 'Solo en el listado: los demás bloques usuales del día (ej. la tarde).', items: { type: object, properties: { start: { type: string }, end: { type: string } } } }
  *         confidence: { type: number, minimum: 0, maximum: 1 }
  *         sampleCount: { type: integer }
  *         distinctWeeks: { type: integer }
@@ -135,7 +136,7 @@ export function activitySuggestionRoutes(
    *           schema:
    *             type: object
    *             properties:
-   *               finalValues: { type: object }
+   *               finalValues: { type: object, description: 'Admite logDate (registra el horario ese día) y additionalBlocks (más bloques de ese día).' }
    *     responses:
    *       204:
    *         description: Sugerencia aceptada

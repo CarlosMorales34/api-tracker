@@ -1,3 +1,4 @@
+import { resolveUserToday } from '../../shared/utils/week';
 import { Request, Response } from 'express';
 import { GenerateSuggestionsUseCase } from '../../application/use-cases/activity-suggestion/generate-suggestions.use-case';
 import { ListSuggestionsUseCase } from '../../application/use-cases/activity-suggestion/list-suggestions.use-case';
@@ -31,7 +32,7 @@ export class ActivitySuggestionController {
   list = async (req: Request, res: Response): Promise<void> => {
     const userId = req.user!.id;
     const suggestions = await this.listSuggestionsUseCase.execute(userId);
-    res.status(200).json(suggestions.map((suggestion) => suggestion.toJSON()));
+    res.status(200).json(suggestions);
   };
 
   accept = async (req: Request, res: Response): Promise<void> => {
@@ -41,7 +42,7 @@ export class ActivitySuggestionController {
       res.status(400).json({ message: 'id route param is required' });
       return;
     }
-    await this.acceptSuggestionUseCase.execute(userId, id, req.body);
+    await this.acceptSuggestionUseCase.execute(userId, id, req.body, resolveUserToday(req.get('x-local-date')));
     res.status(204).send();
   };
 

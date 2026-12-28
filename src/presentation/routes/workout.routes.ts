@@ -12,9 +12,11 @@ import { createWorkoutSchema, updateTrainingSettingsSchema, updateWorkoutSchema 
  *       properties:
  *         id: { type: string, format: uuid }
  *         name: { type: string }
- *         weight: { type: number, nullable: true }
+ *         weight: { type: number, nullable: true, description: "Peso de todas las series; si difieren, el más pesado" }
+ *         isBodyweight: { type: boolean }
  *         sets: { type: integer }
  *         reps: { type: array, items: { type: integer } }
+ *         setWeights: { type: array, items: { type: number, nullable: true }, description: "Peso de cada serie, uno por cada elemento de reps" }
  *     Workout:
  *       type: object
  *       properties:
@@ -45,7 +47,7 @@ export function workoutRoutes(controller: WorkoutController, authenticateMiddlew
    *             required: [durationSeconds, comments, exercises]
    *             properties:
    *               workoutDate: { type: string, format: date, description: "Default: hoy" }
-   *               durationSeconds: { type: integer, minimum: 0 }
+   *               durationSeconds: { type: integer, minimum: 1 }
    *               comments: { type: string, nullable: true }
    *               exercises:
    *                 type: array
@@ -56,7 +58,12 @@ export function workoutRoutes(controller: WorkoutController, authenticateMiddlew
    *                     name: { type: string }
    *                     weight: { type: number, nullable: true }
    *                     sets: { type: integer, minimum: 1 }
-   *                     reps: { type: array, items: { type: integer } }
+   *                     reps: { type: array, items: { type: integer, minimum: 1 } }
+   *                     setWeights:
+   *                       type: array
+   *                       nullable: true
+   *                       description: "Opcional. Un peso por serie (mismo largo que reps). Sin él, weight aplica a todas."
+   *                       items: { type: number, nullable: true }
    *     responses:
    *       201:
    *         description: Entrenamiento creado
@@ -111,6 +118,67 @@ export function workoutRoutes(controller: WorkoutController, authenticateMiddlew
    *         description: Access token faltante, inválido o expirado
    */
   router.get('/performance', controller.getPerformance);
+
+  /**
+   * @openapi
+   * /api/workouts/last-performance:
+   *   get:
+   *     tags: [Workouts]
+   *     summary: Último registro de cada ejercicio del usuario autenticado
+   *     description: Un elemento por ejercicio, tomado de la sesión más reciente que lo contiene, sin límite de antigüedad.
+   *     security:
+   *       - bearerAuth: []
+   *     responses:
+   *       200:
+   *         description: Peso y repeticiones por serie de la última sesión de cada ejercicio
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: array
+   *               items:
+   *                 type: object
+   *                 properties:
+   *                   exerciseId: { type: string, format: uuid, nullable: true }
+   *                   name: { type: string }
+   *                   workoutDate: { type: string, format: date }
+   *                   weight: { type: number, nullable: true }
+   *                   isBodyweight: { type: boolean }
+   *                   sets: { type: integer }
+   *                   reps: { type: array, items: { type: integer } }
+   *                   setWeights: { type: array, items: { type: number, nullable: true } }
+   *       401:
+   *         description: Access token faltante, inválido o expirado
+   */
+  router.get('/last-performance', controller.getLastPerformance);
+
+  /**
+   * @openapi
+   * /api/workouts/records:
+   *   get:
+   *     tags: [Workouts]
+   *     summary: Récords personales por ejercicio del usuario autenticado
+   *     description: Calculados sobre todo el historial. La fecha es la primera sesión que alcanzó el valor.
+   *     security:
+   *       - bearerAuth: []
+   *     responses:
+   *       200:
+   *         description: Un elemento por ejercicio con al menos un récord
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: array
+   *               items:
+   *                 type: object
+   *                 properties:
+   *                   exerciseId: { type: string, format: uuid, nullable: true }
+   *                   name: { type: string }
+   *                   maxWeight: { type: object, nullable: true, properties: { value: { type: number }, date: { type: string, format: date } } }
+   *                   bestOneRepMax: { type: object, nullable: true, description: "1RM estimado (Epley)", properties: { value: { type: number }, weight: { type: number }, reps: { type: integer }, date: { type: string, format: date } } }
+   *                   bestBodyweightReps: { type: object, nullable: true, properties: { value: { type: integer }, date: { type: string, format: date } } }
+   *       401:
+   *         description: Access token faltante, inválido o expirado
+   */
+  router.get('/records', controller.getRecords);
 
   /**
    * @openapi
@@ -212,7 +280,7 @@ export function workoutRoutes(controller: WorkoutController, authenticateMiddlew
    *             required: [workoutDate, durationSeconds, comments, exercises]
    *             properties:
    *               workoutDate: { type: string, format: date }
-   *               durationSeconds: { type: integer, minimum: 0 }
+   *               durationSeconds: { type: integer, minimum: 1 }
    *               comments: { type: string, nullable: true }
    *               exercises:
    *                 type: array
@@ -223,7 +291,12 @@ export function workoutRoutes(controller: WorkoutController, authenticateMiddlew
    *                     name: { type: string }
    *                     weight: { type: number, nullable: true }
    *                     sets: { type: integer, minimum: 1 }
-   *                     reps: { type: array, items: { type: integer } }
+   *                     reps: { type: array, items: { type: integer, minimum: 1 } }
+   *                     setWeights:
+   *                       type: array
+   *                       nullable: true
+   *                       description: "Opcional. Un peso por serie (mismo largo que reps). Sin él, weight aplica a todas."
+   *                       items: { type: number, nullable: true }
    *     responses:
    *       200:
    *         description: Entrenamiento actualizado

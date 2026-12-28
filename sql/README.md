@@ -5,33 +5,53 @@ Para actualizar produccion con analytics y catalogo de ejercicios, seguir
 038 se ejecuta una sola vez: no es idempotente ni debe incluirse en un bucle
 que vuelva a ejecutar migraciones sobre una base existente.
 
-Scripts canónicos e idempotentes (usan `IF NOT EXISTS`, sin `DEFINER`) para
-crear el schema de `vitalis` en cualquier entorno (local, staging, prod).
-Correr en orden ascendente por prefijo numérico.
+Scripts canónicos (sin `DEFINER`) para crear el schema de `vitalis` en
+cualquier entorno (local, staging, prod). Correr en orden ascendente por nombre
+de archivo, **sin** los `*_rollback.sql`: deshacen la migración de su número y
+borran datos.
 
 ```bash
 mysql -h <host> -P <port> -u <user> -p < 000_create_database.sql
 mysql -h <host> -P <port> -u <user> -p < 001_create_users.sql
-mysql -h <host> -P <port> -u <user> -p < 002_create_metrics.sql
-mysql -h <host> -P <port> -u <user> -p < 003_create_metric_entries.sql
-mysql -h <host> -P <port> -u <user> -p < 004_create_idempotency_keys.sql
-mysql -h <host> -P <port> -u <user> -p < 005_create_activity_categories.sql
-mysql -h <host> -P <port> -u <user> -p < 006_create_activities.sql
-mysql -h <host> -P <port> -u <user> -p < 007_create_activity_logs.sql
-mysql -h <host> -P <port> -u <user> -p < 008_create_fixed_routines.sql
-mysql -h <host> -P <port> -u <user> -p < 009_create_routine_logs.sql
-mysql -h <host> -P <port> -u <user> -p < 010_create_finance_entries.sql
-mysql -h <host> -P <port> -u <user> -p < 011_create_daily_expenses.sql
-mysql -h <host> -P <port> -u <user> -p < 012_create_weight_entries.sql
-mysql -h <host> -P <port> -u <user> -p < 013_create_weekly_log_tables.sql
-mysql -h <host> -P <port> -u <user> -p < 014_alter_weight_settings_goal_direction.sql
+# ... y así con cada migración, en orden
 ```
 
-O todo junto:
+O todo junto, en una base nueva:
 
 ```bash
-for f in sql/0*.sql; do mysql -h <host> -P <port> -u <user> -p < "$f"; done
+for f in sql/0*.sql; do
+  case "$f" in *rollback*) continue ;; esac
+  mysql -h <host> -P <port> -u <user> -p -D vitalis < "$f"
+done
 ```
+
+La 038 se ejecuta una sola vez (no es idempotente).
+
+### Migraciones recientes
+
+Son aditivas y se pueden repetir; la API sigue funcionando mientras no se
+corran, sin ofrecer lo que dependa de ellas. Cada una tiene su
+`NNN_rollback.sql`.
+
+Desde la 039 los archivos no fijan el nombre de la base: se ejecutan sobre la
+base elegida (`mysql -D <base> < archivo.sql`, o seleccionándola en
+phpMyAdmin). En producción la base no se llama igual que en local.
+
+| Archivo | Agrega |
+|---|---|
+| `039_activity_goals.sql` | tabla `activity_goals` |
+| `040_finance_expected_income.sql` | recurrencia quincenal y `finance_income_confirmations` |
+| `041_workout_set_weights.sql` | `workout_exercises.set_weights` (peso por serie) |
+| `042_expense_categories.sql` | `expense_categories` y `daily_expenses.category_id` |
+| `043_card_installments.sql` | `credit_cards.cut_off_day`, `credit_card_installments`, `finance_income_dismissals` |
+
+### Exportar e importar datos
+
+`GET /api/data/export` y `POST /api/data/import` sólo manejan las tablas y
+columnas listadas en
+`src/application/use-cases/data-transfer/data-transfer-tables.ts`. Una tabla o
+columna nueva debe agregarse ahí (o a sus exclusiones): `npm test` falla si
+falta.
 
 ## Tablas
 
@@ -56,6 +76,9 @@ for f in sql/0*.sql; do mysql -h <host> -P <port> -u <user> -p < "$f"; done
 - `user_finance_settings` — deuda total y moneda por usuario (singleton)
 - `finance_debt_payments` / `finance_savings_log` — abonos y ahorro por semana (se suman, no se duplican en settings)
 - `daily_expenses` — gasto variable por día (módulo Gastos diarios)
+- `expense_categories` — categorías de gasto por usuario
+- `credit_cards` / `credit_card_installments` — tarjetas y compras a meses sin intereses
+- `finance_income_confirmations` / `finance_income_dismissals` — ingresos esperados confirmados o descartados
 - `fixed_monthly_expenses` — gastos fijos recurrentes (seguros, suscripciones)
 - `weight_entries` — peso por año/mes (`UNIQUE(user_id,year,month)`) + nota opcional
 - `user_weight_settings` — meta de peso por usuario (singleton), incluye

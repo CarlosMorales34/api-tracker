@@ -1,5 +1,6 @@
 export type MoneyEntryType = 'income' | 'expense';
-export type MoneyEntryRecurrence = 'unique' | 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+// biweekly = every 14 days; semimonthly = day 15 and last day of each month.
+export type MoneyEntryRecurrence = 'unique' | 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | 'yearly';
 
 export interface MoneyEntryProps {
   id: string;

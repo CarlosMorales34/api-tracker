@@ -4,12 +4,14 @@ export interface DailyExpenseProps {
   name: string;
   amount: number;
   expenseDate: string;
+  // undefined = the row has no category column yet (migration 042 not applied).
+  categoryId?: string | null;
 }
 
 export class DailyExpense {
   private constructor(private props: DailyExpenseProps) {}
 
-  static create(props: { id: string; userId: string; name: string; amount: number; expenseDate: string }): DailyExpense {
+  static create(props: DailyExpenseProps): DailyExpense {
     if (!props.name.trim()) {
       throw new Error('DailyExpense name cannot be empty');
     }
@@ -44,7 +46,11 @@ export class DailyExpense {
     return this.props.expenseDate;
   }
 
-  applyUpdate(changes: { name?: string; amount?: number }): void {
+  get categoryId(): string | null | undefined {
+    return this.props.categoryId;
+  }
+
+  applyUpdate(changes: { name?: string; amount?: number; categoryId?: string | null }): void {
     if (changes.name !== undefined) {
       if (!changes.name.trim()) {
         throw new Error('DailyExpense name cannot be empty');
@@ -57,9 +63,19 @@ export class DailyExpense {
       }
       this.props.amount = changes.amount;
     }
+    // Clearing a category that cannot exist yet must not start writing the column.
+    if (changes.categoryId !== undefined && !(changes.categoryId === null && this.props.categoryId === undefined)) {
+      this.props.categoryId = changes.categoryId;
+    }
   }
 
-  toJSON(): { id: string; name: string; amount: number; expenseDate: string } {
-    return { id: this.props.id, name: this.props.name, amount: this.props.amount, expenseDate: this.props.expenseDate };
+  toJSON(): { id: string; name: string; amount: number; expenseDate: string; categoryId: string | null } {
+    return {
+      id: this.props.id,
+      name: this.props.name,
+      amount: this.props.amount,
+      expenseDate: this.props.expenseDate,
+      categoryId: this.props.categoryId ?? null,
+    };
   }
 }

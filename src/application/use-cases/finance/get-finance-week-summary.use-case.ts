@@ -6,9 +6,9 @@ import { FinanceDebtPaymentRepository } from '../../../domain/repositories/finan
 import { FinanceSavingsRepository } from '../../../domain/repositories/finance-savings.repository';
 import { DailyExpenseRepository } from '../../../domain/repositories/daily-expense.repository';
 import { FixedMonthlyExpenseRepository } from '../../../domain/repositories/fixed-monthly-expense.repository';
-import { FixedExpenseChargeRepository } from '../../../domain/repositories/fixed-expense-charge.repository';
-import { netWorth, weeklyBalance } from '../../../shared/utils/finance-calculations';
-import { addDaysUTC, formatDateOnly, parseDateOnly, todayDateOnly } from '../../../shared/utils/week';
+import { ChargeDueFixedExpensesUseCase } from '../expenses/charge-due-fixed-expenses.use-case';
+import { monthlyOccurrenceDate, netWorth, round2, weeklyBalance } from '../../../shared/utils/finance-calculations';
+import { addDaysUTC, formatDateOnly, parseDateOnly } from '../../../shared/utils/week';
 
 type MoneyEntryJSON = ReturnType<MoneyEntry['toJSON']>;
 
@@ -45,7 +45,7 @@ export class GetFinanceWeekSummaryUseCase {
     private readonly savingsRepository: FinanceSavingsRepository,
     private readonly dailyExpenseRepository: DailyExpenseRepository,
     private readonly fixedMonthlyExpenseRepository: FixedMonthlyExpenseRepository,
-    private readonly fixedExpenseChargeRepository: FixedExpenseChargeRepository,
+    private readonly chargeDueFixedExpenses: ChargeDueFixedExpensesUseCase,
   ) {}
 
   async execute(userId: string, weekStartDate: string): Promise<FinanceWeekSummary> {
@@ -63,11 +63,9 @@ export class GetFinanceWeekSummaryUseCase {
         this.savingsRepository.sumByUserAndWeek(userId, weekStartDate),
         this.dailyExpenseRepository.sumByUserAndDateRange(userId, weekStartDate, weekEnd),
         this.sumFixedExpensesInWeek(userId, weekStartDate),
-        // Cobra (una sola vez por ocurrencia mensual) los gastos programados
-        // cuyo día ya pasó este mes, sin importar qué semana se esté viendo --
-        // si esto dependiera de la semana mostrada, un gasto con día 1 nunca
-        // se cobraría mientras el usuario navegue semanas de mediados de mes.
-        this.chargeDueFixedExpenses(userId),
+        // Sin importar qué semana se esté viendo -- ver
+        // ChargeDueFixedExpensesUseCase.
+        this.chargeDueFixedExpenses.execute(userId),
       ]);
     const totalExpense = sum([dailyExpenseTotal, fixedExpenseTotal, interestThisWeek]);
 
@@ -88,66 +86,37 @@ export class GetFinanceWeekSummaryUseCase {
       balance: weeklyBalance({ income: totalIncome, expense: totalExpense }),
       debtTotal: settings.debtTotal,
       debtPaid,
-      debtRemaining: settings.debtTotal - debtPaid,
+      // debt_total ya baja con el capital de cada abono (ver recordPayment):
+      // es lo que se debe hoy. Restarle debtPaid lo descontaba dos veces.
+      debtRemaining: round2(settings.debtTotal),
       weekAbono,
       savingsAccumulated,
       weekSavings,
       currency: weekCurrency,
       week1AnchorDate: settings.week1AnchorDate,
       walletBalance: settings.walletBalance,
-      netWorth: netWorth(settings.walletBalance, settings.debtTotal - debtPaid),
+      netWorth: netWorth(settings.walletBalance, settings.debtTotal),
     };
   }
 
   // Total de gastos programados que caen en la semana mostrada (incluye
   // días futuros dentro de esa semana) -- puramente informativo, no cobra.
   private async sumFixedExpensesInWeek(userId: string, weekStartDate: string): Promise<number> {
-    const daysOfMonthInWeek = new Set<number>();
     const weekStart = parseDateOnly(weekStartDate);
-    for (let i = 0; i < 7; i += 1) {
-      daysOfMonthInWeek.add(addDaysUTC(weekStart, i).getUTCDate());
-    }
+    const weekDates = Array.from({ length: 7 }, (_, i) => formatDateOnly(addDaysUTC(weekStart, i)));
+    const fallsInWeek = (dayOfMonth: number) =>
+      weekDates.some((date) => {
+        const [year, month] = date.split('-').map(Number) as [number, number];
+        return monthlyOccurrenceDate(year, month, dayOfMonth) === date;
+      });
 
     const fixedExpenses = await this.fixedMonthlyExpenseRepository.findAllByUserId(userId);
     return sum(
       fixedExpenses
-        .filter((expense) => expense.dayOfMonth !== null && daysOfMonthInWeek.has(expense.dayOfMonth))
+        .filter((expense) => expense.dayOfMonth !== null && fallsInWeek(expense.dayOfMonth))
         .map((expense) => expense.amount),
     );
   }
-
-  // Cobra la ocurrencia de ESTE mes calendario de cada gasto programado cuyo
-  // día ya pasó, exactamente una vez (fixed_expense_charges), descontando la
-  // cartera. Independiente de qué semana esté viendo el usuario. Si el día
-  // configurado no existe en el mes (ej. 31 en un mes de 30), se ajusta al
-  // último día del mes.
-  private async chargeDueFixedExpenses(userId: string): Promise<void> {
-    const today = todayDateOnly();
-    const [todayYear, todayMonth] = today.split('-').map(Number) as [number, number];
-
-    const fixedExpenses = await this.fixedMonthlyExpenseRepository.findAllByUserId(userId);
-    for (const expense of fixedExpenses) {
-      if (expense.dayOfMonth === null) continue;
-
-      const chargeDate = clampToMonthEnd(todayYear, todayMonth, expense.dayOfMonth);
-      if (chargeDate > today) continue;
-
-      const isNewCharge = await this.fixedExpenseChargeRepository.createIfNotExists(
-        expense.id,
-        chargeDate,
-        expense.amount,
-      );
-      if (isNewCharge) {
-        await this.financeSettingsRepository.adjustWalletBalance(userId, -expense.amount);
-      }
-    }
-  }
-}
-
-function clampToMonthEnd(year: number, month: number, day: number): string {
-  const lastDayOfMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const clampedDay = Math.min(day, lastDayOfMonth);
-  return `${year}-${String(month).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
 function sum(values: number[]): number {

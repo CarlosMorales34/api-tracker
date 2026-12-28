@@ -131,6 +131,11 @@ export function fixedRoutineRoutes(
    *         name: id
    *         required: true
    *         schema: { type: string, format: uuid }
+   *       - in: header
+   *         name: X-Local-Date
+   *         required: false
+   *         description: Fecha local del dispositivo (YYYY-MM-DD); solo se acepta a un día de la fecha de Ciudad de México
+   *         schema: { type: string, format: date }
    *     requestBody:
    *       required: true
    *       content:
@@ -156,7 +161,7 @@ export function fixedRoutineRoutes(
    *                   type: array
    *                   items: { $ref: '#/components/schemas/RoutineLogTime' }
    *       400:
-   *         description: Body inválido, o más de 1 horario para una rutina type=single
+   *         description: Body inválido, o más de 1 horario para una rutina type=single; o fecha futura al registrar horarios (vaciar un día futuro sí se permite)
    *       401:
    *         description: Access token faltante, inválido o expirado
    *       404:

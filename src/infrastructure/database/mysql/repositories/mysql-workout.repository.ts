@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
-import { Workout, WorkoutExercise } from '../../../../domain/entities/workout.entity';
+import { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { Workout, WorkoutExercise, expandSetWeights } from '../../../../domain/entities/workout.entity';
+import { DomainError } from '../../../../domain/errors/domain.error';
 import { resolveExerciseIdentity } from './mysql-exercise-catalog.repository';
 import {
+  CreateWorkoutExerciseInput,
   CreateWorkoutInput,
   ExercisePerformancePoint,
+  ExerciseSessionEntry,
   UpdateWorkoutInput,
   WorkoutRepository,
 } from '../../../../domain/repositories/workout.repository';
@@ -32,6 +35,8 @@ interface WorkoutExerciseRow extends RowDataPacket {
   // array instead. Engine-dependent, so this must tolerate both shapes --
   // see parseReps below.
   reps: string | number[];
+  // NULL when every set uses `weight` (and before migration 041).
+  set_weights: string | (number | null)[] | null;
   sort_order: number;
 }
 
@@ -39,7 +44,15 @@ function parseReps(value: string | number[]): number[] {
   return Array.isArray(value) ? value : (JSON.parse(value) as number[]);
 }
 
+function parseSetWeights(value: string | (number | null)[] | null | undefined): (number | null)[] | null {
+  if (value === null || value === undefined) return null;
+  return Array.isArray(value) ? value : (JSON.parse(value) as (number | null)[]);
+}
+
 export class MysqlWorkoutRepository implements WorkoutRepository {
+  // Remembered only once true, so running migration 041 needs no restart.
+  private setWeightsColumn = false;
+
   constructor(private readonly pool: Pool) {}
 
   async create(userId: string, input: CreateWorkoutInput): Promise<Workout> {
@@ -52,24 +65,7 @@ export class MysqlWorkoutRepository implements WorkoutRepository {
          VALUES (?, ?, ?, ?, ?, ?)`,
         [workoutId, userId, input.workoutDate, input.sourceRoutineId, input.durationSeconds, input.comments],
       );
-      for (const [index, exercise] of input.exercises.entries()) {
-        const identity = await resolveExerciseIdentity(connection, userId, exercise);
-        await connection.query(
-          `INSERT INTO workout_exercises (id, workout_id, name, weight, is_bodyweight, sets, reps, sort_order, exercise_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            randomUUID(),
-            workoutId,
-            identity.name,
-            exercise.weight,
-            exercise.isBodyweight,
-            exercise.sets,
-            JSON.stringify(exercise.reps),
-            index,
-            identity.id,
-          ],
-        );
-      }
+      await this.insertExercises(connection, userId, workoutId, input.exercises);
       await connection.commit();
     } catch (error) {
       await connection.rollback();
@@ -97,24 +93,7 @@ export class MysqlWorkoutRepository implements WorkoutRepository {
       }
 
       await connection.query('DELETE FROM workout_exercises WHERE workout_id = ?', [workoutId]);
-      for (const [index, exercise] of input.exercises.entries()) {
-        const identity = await resolveExerciseIdentity(connection, userId, exercise);
-        await connection.query(
-          `INSERT INTO workout_exercises (id, workout_id, name, weight, is_bodyweight, sets, reps, sort_order, exercise_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            randomUUID(),
-            workoutId,
-            identity.name,
-            exercise.weight,
-            exercise.isBodyweight,
-            exercise.sets,
-            JSON.stringify(exercise.reps),
-            index,
-            identity.id,
-          ],
-        );
-      }
+      await this.insertExercises(connection, userId, workoutId, input.exercises);
       await connection.commit();
     } catch (error) {
       await connection.rollback();
@@ -124,6 +103,50 @@ export class MysqlWorkoutRepository implements WorkoutRepository {
     }
 
     return this.findById(userId, workoutId);
+  }
+
+  private async insertExercises(
+    connection: PoolConnection,
+    userId: string,
+    workoutId: string,
+    exercises: CreateWorkoutExerciseInput[],
+  ): Promise<void> {
+    const perSet = await this.hasSetWeightsColumn(connection);
+    // Refuse rather than report as saved something that would be dropped.
+    if (!perSet && exercises.some((exercise) => exercise.setWeights)) {
+      throw new DomainError('Todavía no se puede guardar un peso distinto por serie: falta aplicar la migración 041.');
+    }
+    for (const [index, exercise] of exercises.entries()) {
+      const identity = await resolveExerciseIdentity(connection, userId, exercise);
+      await connection.query(
+        `INSERT INTO workout_exercises (id, workout_id, name, weight, is_bodyweight, sets, reps, sort_order, exercise_id${perSet ? ', set_weights' : ''})
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?${perSet ? ', ?' : ''})`,
+        [
+          randomUUID(),
+          workoutId,
+          identity.name,
+          exercise.weight,
+          exercise.isBodyweight,
+          exercise.sets,
+          JSON.stringify(exercise.reps),
+          index,
+          identity.id,
+          ...(perSet ? [exercise.setWeights ? JSON.stringify(exercise.setWeights) : null] : []),
+        ],
+      );
+    }
+  }
+
+  private async hasSetWeightsColumn(db: Pool | PoolConnection): Promise<boolean> {
+    if (!this.setWeightsColumn) {
+      const [rows] = await db.query<RowDataPacket[]>("SHOW COLUMNS FROM workout_exercises LIKE 'set_weights'");
+      this.setWeightsColumn = rows.length > 0;
+    }
+    return this.setWeightsColumn;
+  }
+
+  private async setWeightsSelect(): Promise<string> {
+    return (await this.hasSetWeightsColumn(this.pool)) ? 'we.set_weights' : 'NULL AS set_weights';
   }
 
   async findByUserAndDateRange(userId: string, from: string, to: string): Promise<Workout[]> {
@@ -193,6 +216,33 @@ export class MysqlWorkoutRepository implements WorkoutRepository {
     }));
   }
 
+  async findExerciseEntries(userId: string): Promise<ExerciseSessionEntry[]> {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `SELECT we.exercise_id, COALESCE(ec.name, we.name) AS name, w.workout_date, we.weight, we.is_bodyweight, we.sets, we.reps,
+         ${await this.setWeightsSelect()}
+       FROM workout_exercises we
+       JOIN workouts w ON w.id = we.workout_id
+       LEFT JOIN exercise_catalog ec ON ec.id = we.exercise_id
+       WHERE w.user_id = ?
+       ORDER BY w.workout_date DESC, w.created_at DESC, w.id, we.sort_order ASC`,
+      [userId],
+    );
+    return rows.map((row) => {
+      const weight = row.weight === null ? null : Number(row.weight);
+      const reps = parseReps(row.reps as string | number[]);
+      return {
+        exerciseId: row.exercise_id as string | null,
+        name: row.name as string,
+        workoutDate: row.workout_date as string,
+        weight,
+        isBodyweight: Boolean(row.is_bodyweight),
+        sets: row.sets as number,
+        reps,
+        setWeights: expandSetWeights(weight, parseSetWeights(row.set_weights as string | null), reps),
+      };
+    });
+  }
+
   private async findById(userId: string, workoutId: string): Promise<Workout | null> {
     const [rows] = await this.pool.query<WorkoutRow[]>(
       'SELECT id, user_id, workout_date, source_routine_id, duration_seconds, comments FROM workouts WHERE id = ? AND user_id = ? LIMIT 1',
@@ -208,7 +258,9 @@ export class MysqlWorkoutRepository implements WorkoutRepository {
     if (rows.length === 0) return [];
     const workoutIds = rows.map((row) => row.id);
     const [exerciseRows] = await this.pool.query<WorkoutExerciseRow[]>(
-      `SELECT we.id, we.workout_id, COALESCE(ec.name, we.name) AS name, we.exercise_id, we.weight, we.is_bodyweight, we.sets, we.reps, we.sort_order FROM workout_exercises we
+      `SELECT we.id, we.workout_id, COALESCE(ec.name, we.name) AS name, we.exercise_id, we.weight, we.is_bodyweight, we.sets, we.reps, we.sort_order,
+         ${await this.setWeightsSelect()}
+       FROM workout_exercises we
        LEFT JOIN exercise_catalog ec ON ec.id = we.exercise_id
        WHERE workout_id IN (?)
        ORDER BY workout_id, sort_order ASC`,
@@ -227,6 +279,7 @@ export class MysqlWorkoutRepository implements WorkoutRepository {
           isBodyweight: Boolean(row.is_bodyweight),
           sets: row.sets,
           reps: parseReps(row.reps),
+          setWeights: parseSetWeights(row.set_weights),
           sortOrder: row.sort_order,
         }),
       );

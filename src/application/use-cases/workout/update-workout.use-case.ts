@@ -1,12 +1,17 @@
 import { Workout } from '../../../domain/entities/workout.entity';
 import { WorkoutRepository } from '../../../domain/repositories/workout.repository';
 import { DomainError, NotFoundError } from '../../../domain/errors/domain.error';
-import { UpdateWorkoutDto } from '../../dtos/update-workout.dto';
+import { UpdateWorkoutDto, UpdateWorkoutExerciseDto } from '../../dtos/update-workout.dto';
+import { normalizeSetWeights } from '../../../domain/entities/workout.entity';
+
+type Input = Omit<UpdateWorkoutDto, 'exercises'> & {
+  exercises: (UpdateWorkoutExerciseDto & { setWeights?: (number | null)[] | null })[];
+};
 
 export class UpdateWorkoutUseCase {
   constructor(private readonly workoutRepository: WorkoutRepository) {}
 
-  async execute(userId: string, workoutId: string, dto: UpdateWorkoutDto): Promise<Workout> {
+  async execute(userId: string, workoutId: string, dto: Input): Promise<Workout> {
     const validExercises = dto.exercises.filter((ex) => ex.name.trim().length > 0);
     if (validExercises.length === 0) {
       throw new DomainError('El entrenamiento necesita al menos un ejercicio con nombre');
@@ -19,7 +24,7 @@ export class UpdateWorkoutUseCase {
       exercises: validExercises.map((ex) => ({
         exerciseId: ex.exerciseId,
         name: ex.name.trim(),
-        weight: ex.weight,
+        ...normalizeSetWeights(ex.weight, ex.setWeights),
         isBodyweight: ex.isBodyweight ?? false,
         sets: ex.sets,
         reps: ex.reps,

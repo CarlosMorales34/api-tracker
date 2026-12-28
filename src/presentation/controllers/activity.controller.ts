@@ -8,6 +8,9 @@ import { GetDailyFeedbackUseCase } from '../../application/use-cases/activity/ge
 import { PutDailyFeedbackUseCase } from '../../application/use-cases/activity/put-daily-feedback.use-case';
 import { PutActivityLogUseCase } from '../../application/use-cases/activity-log/put-activity-log.use-case';
 import { GetDailyProductivityUseCase } from '../../application/use-cases/activity-log/get-daily-productivity.use-case';
+import { ListActivityGoalsUseCase } from '../../application/use-cases/activity-goal/list-activity-goals.use-case';
+import { PutActivityGoalUseCase } from '../../application/use-cases/activity-goal/put-activity-goal.use-case';
+import { resolveUserToday } from '../../shared/utils/week';
 
 export class ActivityController {
   constructor(
@@ -20,6 +23,8 @@ export class ActivityController {
     private readonly getDailyFeedbackUseCase: GetDailyFeedbackUseCase,
     private readonly putDailyFeedbackUseCase: PutDailyFeedbackUseCase,
     private readonly getDailyProductivityUseCase: GetDailyProductivityUseCase,
+    private readonly listActivityGoalsUseCase: ListActivityGoalsUseCase,
+    private readonly putActivityGoalUseCase: PutActivityGoalUseCase,
   ) {}
 
   create = async (req: Request, res: Response): Promise<void> => {
@@ -95,6 +100,24 @@ export class ActivityController {
     res.status(200).json(result);
   };
 
+  listGoals = async (req: Request, res: Response): Promise<void> => {
+    const userId = req.user!.id;
+    res.status(200).json(await this.listActivityGoalsUseCase.execute(userId));
+  };
+
+  putGoal = async (req: Request, res: Response): Promise<void> => {
+    const userId = req.user!.id;
+    const { id } = req.params;
+    if (typeof id !== 'string' || id.length === 0) {
+      res.status(400).json({ message: 'id route param is required' });
+      return;
+    }
+
+    const { weeklyHours, restDays } = req.body;
+    await this.putActivityGoalUseCase.execute(userId, id, weeklyHours, restDays);
+    res.status(204).send();
+  };
+
   putLog = async (req: Request, res: Response): Promise<void> => {
     const userId = req.user!.id;
     const { id } = req.params;
@@ -104,7 +127,8 @@ export class ActivityController {
     }
 
     const { date, times } = req.body;
-    const saved = await this.putActivityLogUseCase.execute(userId, id, date, times);
+    const userToday = resolveUserToday(req.get('x-local-date'));
+    const saved = await this.putActivityLogUseCase.execute(userId, id, date, times, userToday);
     res.status(200).json(saved);
   };
 }

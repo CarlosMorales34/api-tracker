@@ -165,6 +165,107 @@ export function buildScheduleEstimate(samples: ManualTimeSample[]): ScheduleEsti
   };
 }
 
+export interface TimeBlock {
+  start: string; // 'HH:MM'
+  end: string; // 'HH:MM'
+}
+
+interface DayBlock {
+  start: number;
+  end: number; // start + duration, so it can exceed 1440
+  sample: ManualTimeSample;
+}
+
+function joinBlocks(first: DayBlock, second: DayBlock): DayBlock {
+  return { ...first, start: Math.min(first.start, second.start), end: Math.max(first.end, second.end) };
+}
+
+// Shifts of a single day, sorted by start, with touching/overlapping ones joined.
+function toDayBlocks(samples: ManualTimeSample[]): DayBlock[] {
+  const blocks: DayBlock[] = [];
+  for (const sample of [...samples].sort((a, b) => a.startMinutes - b.startMinutes)) {
+    const block = {
+      start: sample.startMinutes,
+      end: sample.startMinutes + resolveDurationMinutes(sample.startMinutes, sample.endMinutes),
+      sample,
+    };
+    const previous = blocks[blocks.length - 1];
+    if (previous && block.start <= previous.end) blocks[blocks.length - 1] = joinBlocks(previous, block);
+    else blocks.push(block);
+  }
+  return blocks;
+}
+
+// Closes the shortest breaks first until the day has `count` blocks. A long
+// break is never closed: those shifts are separate work, not one long block.
+function limitBlocks(blocks: DayBlock[], count: number): DayBlock[] {
+  const result = [...blocks];
+  while (result.length > count) {
+    const breaks = result.slice(1).map((block, index) => block.start - result[index]!.end);
+    const shortest = Math.min(...breaks);
+    if (shortest > SUGGESTION_THRESHOLDS.MAX_BREAK_MINUTES_WITHIN_BLOCK) break;
+    const index = breaks.indexOf(shortest);
+    result.splice(index, 2, joinBlocks(result[index]!, result[index + 1]!));
+  }
+  return result;
+}
+
+function toSample(block: DayBlock): ManualTimeSample {
+  return { ...block.sample, startMinutes: block.start % 1440, endMinutes: block.end % 1440 };
+}
+
+function circularDistance(a: number, b: number): number {
+  return Math.abs(unwrapAroundReference(a, b) - b);
+}
+
+// The most common value; ties go to the larger one.
+function mostCommon(values: number[]): number {
+  const counts = new Map<number, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]![0];
+}
+
+// One estimate per usual block of the day (e.g. morning and afternoon), in
+// day order. A single median over every shift lands between the blocks, a time
+// the user never starts at. `daysAgo` identifies the calendar day.
+export function buildBlockScheduleEstimates(samples: ManualTimeSample[]): ScheduleEstimate[] {
+  const byDay = new Map<number, ManualTimeSample[]>();
+  for (const sample of samples) byDay.set(sample.daysAgo, [...(byDay.get(sample.daysAgo) ?? []), sample]);
+
+  const days = [...byDay.values()].map(toDayBlocks);
+  const blockCount = mostCommon(days.map((day) => day.length));
+  const limited = days.map((day) => limitBlocks(day, blockCount));
+
+  // Days with the usual number of blocks define where each block usually starts.
+  const complete = limited.filter((day) => day.length === blockCount);
+  const anchors = Array.from(
+    { length: blockCount },
+    (_, slot) => buildScheduleEstimate(complete.map((day) => toSample(day[slot]!))).medianStartMinutes,
+  );
+
+  const slots: ManualTimeSample[][] = anchors.map(() => []);
+  for (const day of limited) {
+    day.forEach((block, index) => {
+      let slot = index;
+      if (day.length !== blockCount) {
+        // An unusual day: each block goes to the closest usual start.
+        const distances = anchors.map((anchor) => circularDistance(block.start, anchor));
+        slot = distances.indexOf(Math.min(...distances));
+      }
+      slots[slot]!.push(toSample(block));
+    });
+  }
+
+  return slots.map(buildScheduleEstimate);
+}
+
+export function toTimeBlock(estimate: ScheduleEstimate): TimeBlock {
+  return {
+    start: formatMinutesAsHHMM(estimate.medianStartMinutes),
+    end: formatMinutesAsHHMM(estimate.medianEndMinutes),
+  };
+}
+
 export function hasMinimumEvidence(sampleCount: number, distinctWeeks: number): boolean {
   return (
     sampleCount >= SUGGESTION_THRESHOLDS.MIN_SAMPLE_COUNT && distinctWeeks >= SUGGESTION_THRESHOLDS.MIN_DISTINCT_WEEKS

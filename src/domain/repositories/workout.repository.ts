@@ -7,6 +7,8 @@ export interface CreateWorkoutExerciseInput {
   isBodyweight: boolean;
   sets: number;
   reps: number[];
+  // One weight per set; null or absent means `weight` on every set.
+  setWeights?: (number | null)[] | null;
 }
 
 export interface CreateWorkoutInput {
@@ -30,7 +32,23 @@ export interface ExercisePerformancePoint {
   totalReps: number;
 }
 
+// One exercise block of one logged session.
+export interface ExerciseSessionEntry {
+  exerciseId: string | null;
+  name: string;
+  workoutDate: string;
+  weight: number | null;
+  isBodyweight: boolean;
+  sets: number;
+  reps: number[];
+  // One weight per entry of `reps`.
+  setWeights?: (number | null)[];
+}
+
 export interface WorkoutRepository {
+  // Every exercise block the user ever logged, newest session first and in
+  // form order within a session.
+  findExerciseEntries(userId: string): Promise<ExerciseSessionEntry[]>;
   create(userId: string, input: CreateWorkoutInput): Promise<Workout>;
   // null = el workout no existe o no pertenece a userId (ownership check
   // vive en la query misma, WHERE id = ? AND user_id = ?).

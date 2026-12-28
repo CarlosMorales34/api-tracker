@@ -16,6 +16,10 @@ credentials.json
 !sql/prod_20261016_preflight.sql
 !sql/prod_20261016_verify.sql
 !src/infrastructure/database/mysql/migrations/038_exercise_catalog_and_routine_days.sql
+!sql/039_*.sql
+!sql/04[0-3]_*.sql
+!src/infrastructure/database/mysql/migrations/039_*.sql
+!src/infrastructure/database/mysql/migrations/04[0-3]_*.sql
 *trace
 *trace-build
 *vscode
