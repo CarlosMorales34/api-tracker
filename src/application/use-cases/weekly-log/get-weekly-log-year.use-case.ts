@@ -1,9 +1,7 @@
 import { ActivityLogRepository } from '../../../domain/repositories/activity-log.repository';
 import { ProductivitySettingsRepository } from '../../../domain/repositories/productivity-settings.repository';
 import { DEFAULT_PRODUCTIVITY_SETTINGS } from '../../../domain/entities/productivity-settings.entity';
-import { addDaysUTC, formatDateOnly, formatRangeLabel, getYearWeek1Start, parseDateOnly } from '../../../shared/utils/week';
-
-const WEEKS_PER_YEAR = 52;
+import { addDaysUTC, formatDateOnly, formatRangeLabel, getWeeksInYear, getYearWeek1Start, parseDateOnly } from '../../../shared/utils/week';
 
 export interface WeeklyLogWeekSummary {
   weekNumber: number;
@@ -36,7 +34,8 @@ export class GetWeeklyLogYearUseCase {
 
   async execute(userId: string, year: number): Promise<WeeklyLogYearSummary> {
     const week1Start = getYearWeek1Start(year);
-    const rangeEnd = addDaysUTC(week1Start, WEEKS_PER_YEAR * 7 - 1);
+    const weeksInYear = getWeeksInYear(year);
+    const rangeEnd = addDaysUTC(week1Start, weeksInYear * 7 - 1);
 
     const [logs, settings] = await Promise.all([
       this.activityLogRepository.findDetailedByUserAndDateRange(userId, formatDateOnly(week1Start), formatDateOnly(rangeEnd)),
@@ -68,7 +67,7 @@ export class GetWeeklyLogYearUseCase {
     let percentSum = 0;
     let weeksWithData = 0;
 
-    for (let weekNumber = 1; weekNumber <= WEEKS_PER_YEAR; weekNumber += 1) {
+    for (let weekNumber = 1; weekNumber <= weeksInYear; weekNumber += 1) {
       const start = addDaysUTC(week1Start, (weekNumber - 1) * 7);
       const end = addDaysUTC(start, 6);
       const rangeLabel = formatRangeLabel(start, end);

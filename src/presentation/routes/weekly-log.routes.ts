@@ -83,7 +83,7 @@ export function weeklyLogRoutes(
    *   get:
    *     tags: [Weekly Log]
    *     summary: Resumen anual de Registro Semanal del usuario autenticado
-   *     description: Semana = sábado a viernes. Semana 1 = la que contiene el primer sábado on/before el 1 de enero. 52 semanas fijas.
+   *     description: Semana = sábado a viernes. Semana 1 = la que empieza el primer sábado on/after el 1 de enero. 52 semanas, o 53 si el año tiene 53 sábados.
    *     security:
    *       - bearerAuth: []
    *     parameters:
@@ -137,7 +137,7 @@ export function weeklyLogRoutes(
    *       - in: path
    *         name: weekNumber
    *         required: true
-   *         schema: { type: integer, minimum: 1, maximum: 52 }
+   *         schema: { type: integer, minimum: 1, maximum: 53 }
    *     responses:
    *       200:
    *         description: Detalle de la semana
@@ -167,7 +167,7 @@ export function weeklyLogRoutes(
    *       - in: path
    *         name: weekNumber
    *         required: true
-   *         schema: { type: integer, minimum: 1, maximum: 52 }
+   *         schema: { type: integer, minimum: 1, maximum: 53 }
    *     requestBody:
    *       required: true
    *       content:

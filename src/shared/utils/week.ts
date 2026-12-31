@@ -32,9 +32,17 @@ export function getWeekRange(date: Date): { start: Date; end: Date } {
   return { start, end: addDaysUTC(start, 6) };
 }
 
-// Semana 1 del año = la que contiene el primer sábado on/before el 1 de enero.
+// Semana 1 del año = la que empieza el primer sábado on/after el 1 de enero,
+// así la semana que cruza el año nuevo cierra el año anterior.
 export function getYearWeek1Start(year: number): Date {
-  return getWeekStart(new Date(Date.UTC(year, 0, 1)));
+  const newYear = new Date(Date.UTC(year, 0, 1));
+  return addDaysUTC(newYear, 6 - newYear.getUTCDay());
+}
+
+// 52, o 53 cuando el año tiene 53 sábados.
+export function getWeeksInYear(year: number): number {
+  const diffMs = getYearWeek1Start(year + 1).getTime() - getYearWeek1Start(year).getTime();
+  return Math.round(diffMs / (7 * 86400000));
 }
 
 export function getWeekRangeForNumber(year: number, weekNumber: number): { start: Date; end: Date } {

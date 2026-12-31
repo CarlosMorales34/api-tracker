@@ -6,6 +6,10 @@ import { PutWeekNotesUseCase } from '../../application/use-cases/weekly-log/put-
 import { ListAnnualCountersUseCase } from '../../application/use-cases/weekly-log/list-annual-counters.use-case';
 import { CreateAnnualCounterUseCase } from '../../application/use-cases/weekly-log/create-annual-counter.use-case';
 import { DeleteAnnualCounterUseCase } from '../../application/use-cases/weekly-log/delete-annual-counter.use-case';
+import { getWeeksInYear } from '../../shared/utils/week';
+
+const INVALID_WEEK_MESSAGE =
+  'year/weekNumber route params must be valid (year 2000-2100, weekNumber 1 to the weeks of that year)';
 
 export class WeeklyLogController {
   constructor(
@@ -35,24 +39,24 @@ export class WeeklyLogController {
   };
 
   getWeek = async (req: Request, res: Response): Promise<void> => {
-    const year = parseIntParam(req.params.year, 2000, 2100);
-    const weekNumber = parseIntParam(req.params.weekNumber, 1, 52);
-    if (year === null || weekNumber === null) {
-      res.status(400).json({ message: 'year/weekNumber route params must be valid (year 2000-2100, weekNumber 1-52)' });
+    const params = parseWeekParams(req);
+    if (params === null) {
+      res.status(400).json({ message: INVALID_WEEK_MESSAGE });
       return;
     }
+    const { year, weekNumber } = params;
 
     const detail = await this.getWeeklyLogWeekUseCase.execute(req.user!.id, year, weekNumber);
     res.status(200).json(detail);
   };
 
   putNotes = async (req: Request, res: Response): Promise<void> => {
-    const year = parseIntParam(req.params.year, 2000, 2100);
-    const weekNumber = parseIntParam(req.params.weekNumber, 1, 52);
-    if (year === null || weekNumber === null) {
-      res.status(400).json({ message: 'year/weekNumber route params must be valid (year 2000-2100, weekNumber 1-52)' });
+    const params = parseWeekParams(req);
+    if (params === null) {
+      res.status(400).json({ message: INVALID_WEEK_MESSAGE });
       return;
     }
+    const { year, weekNumber } = params;
 
     const result = await this.putWeekNotesUseCase.execute(req.user!.id, year, weekNumber, req.body);
     res.status(200).json(result);
@@ -91,6 +95,13 @@ export class WeeklyLogController {
     await this.deleteAnnualCounterUseCase.execute(req.user!.id, id);
     res.status(204).send();
   };
+}
+
+function parseWeekParams(req: Request): { year: number; weekNumber: number } | null {
+  const year = parseIntParam(req.params.year, 2000, 2100);
+  if (year === null) return null;
+  const weekNumber = parseIntParam(req.params.weekNumber, 1, getWeeksInYear(year));
+  return weekNumber === null ? null : { year, weekNumber };
 }
 
 function parseIntParam(value: unknown, min: number, max: number): number | null {
