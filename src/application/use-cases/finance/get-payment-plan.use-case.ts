@@ -66,11 +66,12 @@ interface Span {
 const shift = (date: string, days: number) => formatDateOnly(addDaysUTC(parseDateOnly(date), days));
 
 // Current period plus one per expected pay day; calendar months without them.
-function spans(today: string, upcoming: ExpectedIncome[]): Span[] {
+// The current one starts on the last pay day, or with the month.
+function spans(today: string, upcoming: ExpectedIncome[], lastPayDay: string | null): Span[] {
   const days = [...new Set(upcoming.map((income) => income.date))];
   if (days.length > PAYCHECKS) {
     return [
-      { kind: 'current', from: today, to: shift(days[0]!, -1), income: [] },
+      { kind: 'current', from: lastPayDay ?? `${today.slice(0, 7)}-01`, to: shift(days[0]!, -1), income: [] },
       ...days.slice(0, PAYCHECKS).map((day, index) => ({
         kind: 'paycheck' as const,
         from: day,
@@ -85,15 +86,15 @@ function spans(today: string, upcoming: ExpectedIncome[]): Span[] {
     const from = monthlyOccurrenceDate(first.getUTCFullYear(), first.getUTCMonth() + 1, 1);
     return {
       kind: index === 0 ? ('current' as const) : ('month' as const),
-      from: index === 0 ? today : from,
+      from,
       to: monthlyOccurrenceDate(first.getUTCFullYear(), first.getUTCMonth() + 1, 31),
       income: [],
     };
   });
 }
 
-// The current period also shows what this month already paid and every
-// manual payment still overdue.
+// The current period shows what belongs to it, paid or not, plus every manual
+// payment still overdue.
 function scheduledPayments(
   expense: FixedMonthlyExpense,
   charges: ScheduledCharge[],
@@ -101,18 +102,16 @@ function scheduledPayments(
   today: string,
 ): PlannedPayment[] {
   const schedule = expense.schedule();
-  const monthStart = `${today.slice(0, 7)}-01`;
-  const current = span.kind === 'current';
   const since = schedule.chargeMode === 'manual' ? manualBoundary(schedule) : null;
-  const from = !current ? span.from : since && since < monthStart ? since : monthStart;
+  const from = span.kind === 'current' && since && since < span.from ? since : span.from;
 
   return occurrencesBetween(schedule, from, span.to).flatMap((date) => {
     const charge = chargeFor(schedule, date, charges);
     const past = date < today;
     if (charge) {
-      // Earlier months are history, unless marked during this one: it must stay
-      // to be corrected or unmarked.
-      if (date < monthStart && !(charge.settledOn && charge.settledOn >= monthStart)) return [];
+      // What is before the period is history, unless marked during it: that
+      // one must stay to be corrected or unmarked.
+      if (date < span.from && !(charge.settledOn && charge.settledOn >= span.from)) return [];
     } else if (past && (schedule.chargeMode === 'auto' || (since !== null && date < since))) {
       // Automatic ones that passed are never charged.
       return [];
@@ -193,9 +192,9 @@ export class GetPaymentPlanUseCase {
       this.creditCardRepository.findAllByUserId(userId),
       this.cardInstallmentRepository.findAllByUserId(userId),
     ]);
-    const { upcoming, currencies } = deriveExpectedIncome(records, confirmed, today, dismissals);
+    const { upcoming, currencies, lastPayDay } = deriveExpectedIncome(records, confirmed, today, dismissals);
     const oneCurrency = !settings || currencies.every((currency) => currency === settings.currency);
-    const periods = spans(today, upcoming);
+    const periods = spans(today, upcoming, lastPayDay);
 
     const missing: string[] = [];
     if (periods.every((period) => period.kind !== 'paycheck')) {

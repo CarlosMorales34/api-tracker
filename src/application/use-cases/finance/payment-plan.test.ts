@@ -140,7 +140,7 @@ const payDay = (name: string, amount: number) => ({
   createdAt: 1,
 });
 
-function plan(expenses: FixedMonthlyExpense[], options: { income?: boolean; charges?: any[]; cards?: any[]; installments?: any[] } = {}) {
+function plan(expenses: FixedMonthlyExpense[], options: { income?: boolean; charges?: any[]; cards?: any[]; installments?: any[]; today?: string } = {}) {
   return new GetPaymentPlanUseCase(
     {
       isAvailable: async () => true,
@@ -154,7 +154,7 @@ function plan(expenses: FixedMonthlyExpense[], options: { income?: boolean; char
     { findAllByUserId: async () => options.cards ?? [] } as any,
     { execute: async () => {} } as any,
     { findAllByUserId: async () => options.installments ?? [] } as any,
-  ).execute('u', TODAY);
+  ).execute('u', options.today ?? TODAY);
 }
 
 describe('payment plan', () => {
@@ -162,7 +162,7 @@ describe('payment plan', () => {
     const { periods } = await plan([expense()]);
 
     expect(periods.map((p) => [p.kind, p.from])).toEqual([
-      ['current', '2026-12-10'],
+      ['current', '2026-11-30'],
       ['paycheck', '2026-12-15'],
       ['paycheck', '2026-12-31'],
       ['paycheck', '2027-01-15'],
@@ -203,6 +203,38 @@ describe('payment plan', () => {
     expect(periods[0]!.items.map((i) => [i.date, i.status])).toEqual([['2026-11-02', 'paid'], ['2026-12-02', 'overdue']]);
   });
 
+  // Paid every 15th and end of month: on the 20th the current one began on the 15th.
+  it('starts the current period on the last pay day: what was paid before is not listed', async () => {
+    const water = expense({ id: 'water', name: 'Agua', amount: 100, dayOfMonth: 2, startDate: '2026-11-02' });
+    const gym = expense({ id: 'gym', name: 'Gym', amount: 300, dayOfMonth: 5, chargeMode: 'auto', startDate: null });
+    const net = expense({ id: 'net', name: 'Internet', amount: 400, dayOfMonth: 16, chargeMode: 'auto', startDate: null });
+    const { periods } = await plan([water, gym, net], {
+      today: '2026-12-20',
+      charges: [
+        { fixedExpenseId: 'water', chargeDate: '2026-12-02', amount: 100, settledOn: '2026-12-02' },
+        { fixedExpenseId: 'gym', chargeDate: '2026-12-05', amount: 300 },
+        { fixedExpenseId: 'net', chargeDate: '2026-12-16', amount: 400 },
+      ],
+    });
+
+    expect(periods[0]).toMatchObject({ kind: 'current', from: '2026-12-15', to: '2026-12-30', total: 500, pending: 100 });
+    // The one still unpaid stays, however old it is.
+    expect(periods[0]!.items.map((i) => [i.name, i.date, i.status])).toEqual([
+      ['Agua', '2026-11-02', 'overdue'],
+      ['Internet', '2026-12-16', 'paid'],
+    ]);
+  });
+
+  it('keeps one marked during this period although it was due before', async () => {
+    const water = expense({ id: 'water', name: 'Agua', amount: 100, dayOfMonth: 2 });
+    const { periods } = await plan([water], {
+      today: '2026-12-20',
+      charges: [{ fixedExpenseId: 'water', chargeDate: '2026-12-02', amount: 100, settledOn: '2026-12-18' }],
+    });
+
+    expect(periods[0]!.items.map((i) => [i.date, i.status])).toEqual([['2026-12-02', 'paid']]);
+  });
+
   it('does not make months before the switch to manual overdue', async () => {
     const rent = expense({ dayOfMonth: 5, startDate: '2026-06-05', manualSince: '2026-12-01' });
     const { periods } = await plan([rent]);
@@ -223,7 +255,7 @@ describe('payment plan', () => {
     const { periods, missing } = await plan([expense()], { income: false });
 
     expect(periods.map((p) => [p.kind, p.from, p.to]).slice(0, 2)).toEqual([
-      ['current', '2026-12-10', '2026-12-31'],
+      ['current', '2026-12-01', '2026-12-31'],
       ['month', '2027-01-01', '2027-01-31'],
     ]);
     expect(periods.every((p) => p.income === null && p.left === null)).toBe(true);

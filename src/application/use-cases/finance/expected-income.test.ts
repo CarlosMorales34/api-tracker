@@ -110,7 +110,7 @@ describe('deriveExpectedIncome', () => {
       { seriesKey: 'sueldo', date: '2026-12-31', scope: 'series', createdAt: 100 },
     ]);
 
-    expect(result).toEqual({ pending: [], next: null, currencies: [], upcoming: [] });
+    expect(result).toEqual({ pending: [], next: null, currencies: [], upcoming: [], lastPayDay: null });
   });
 
   it('a dismissed series comes back when the income is recorded again', () => {

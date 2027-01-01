@@ -34,6 +34,8 @@ export interface ExpectedIncomeResult {
   currencies: string[];
   // Every unconfirmed occurrence after today, soonest first.
   upcoming: ExpectedIncome[];
+  // The latest pay day up to today: where the current pay period began.
+  lastPayDay: string | null;
 }
 
 export function incomeSeriesKey(name: string): string {
@@ -85,6 +87,10 @@ export function deriveExpectedIncome(
   const currencies = new Set<string>();
   const later: ExpectedIncome[] = [];
   let next: ExpectedIncome | null = null;
+  let lastPayDay: string | null = null;
+  const reached = (date: string) => {
+    if (date <= today && (!lastPayDay || date > lastPayDay)) lastPayDay = date;
+  };
   // A yearly income alone would stretch the horizon to months of commitments.
   let hasShortSeries = false;
 
@@ -94,7 +100,12 @@ export function deriveExpectedIncome(
     const staleAfter = recurrence === 'yearly' ? STALE_AFTER_DAYS_YEARLY : STALE_AFTER_DAYS;
     if (anchor < shift(today, -staleAfter) || isDismissed(seriesKey)) continue;
 
-    if (recurrence !== 'yearly') hasShortSeries = true;
+    if (recurrence !== 'yearly') {
+      hasShortSeries = true;
+      // Earlier records too: one confirmed ahead of time is dated after today.
+      records.filter((record) => incomeSeriesKey(record.name) === seriesKey).forEach((record) => reached(anchorOf(record)));
+      occurrencesAfter(anchor, recurrence, today).forEach(reached);
+    }
     if (head.currency) currencies.add(head.currency);
     const income = (date: string): ExpectedIncome => ({
       seriesKey,
@@ -121,5 +132,5 @@ export function deriveExpectedIncome(
 
   pending.sort((a, b) => a.date.localeCompare(b.date));
   later.sort((a, b) => a.date.localeCompare(b.date));
-  return { pending, next: hasShortSeries ? next : null, currencies: [...currencies], upcoming: hasShortSeries ? later : [] };
+  return { pending, next: hasShortSeries ? next : null, currencies: [...currencies], upcoming: hasShortSeries ? later : [], lastPayDay };
 }
