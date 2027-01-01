@@ -8,12 +8,6 @@ export function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-// Patrimonio neto = liquidez - deuda total. A propósito NO suma crédito
-// disponible: el crédito es capacidad de endeudarte, no dinero propio.
-export function netWorth(walletBalance: number, debtTotal: number): number {
-  return round2(walletBalance - debtTotal);
-}
-
 export function creditAvailable(creditLimit: number, amountOwed: number): number {
   return round2(creditLimit - amountOwed);
 }

@@ -5,7 +5,6 @@ import { GetFinanceWeekSummaryUseCase } from '../../application/use-cases/financ
 import { CreateMoneyEntryUseCase } from '../../application/use-cases/finance/create-money-entry.use-case';
 import { UpdateMoneyEntryUseCase } from '../../application/use-cases/finance/update-money-entry.use-case';
 import { DeleteMoneyEntryUseCase } from '../../application/use-cases/finance/delete-money-entry.use-case';
-import { CreateDebtPaymentUseCase } from '../../application/use-cases/finance/create-debt-payment.use-case';
 import { CreateSavingsEntryUseCase } from '../../application/use-cases/finance/create-savings-entry.use-case';
 import { ListFinanceAnnualIncomeUseCase } from '../../application/use-cases/finance/list-finance-annual-income.use-case';
 import { UpsertFinanceAnnualIncomeUseCase } from '../../application/use-cases/finance/upsert-finance-annual-income.use-case';
@@ -27,7 +26,6 @@ export class FinanceController {
     private readonly createMoneyEntryUseCase: CreateMoneyEntryUseCase,
     private readonly updateMoneyEntryUseCase: UpdateMoneyEntryUseCase,
     private readonly deleteMoneyEntryUseCase: DeleteMoneyEntryUseCase,
-    private readonly createDebtPaymentUseCase: CreateDebtPaymentUseCase,
     private readonly createSavingsEntryUseCase: CreateSavingsEntryUseCase,
     private readonly listFinanceAnnualIncomeUseCase: ListFinanceAnnualIncomeUseCase,
     private readonly upsertFinanceAnnualIncomeUseCase: UpsertFinanceAnnualIncomeUseCase,
@@ -87,11 +85,6 @@ export class FinanceController {
 
     await this.deleteMoneyEntryUseCase.execute(req.user!.id, id);
     res.status(204).send();
-  };
-
-  createDebtPayment = async (req: Request, res: Response): Promise<void> => {
-    const payment = await this.createDebtPaymentUseCase.execute(req.user!.id, req.body);
-    res.status(201).json(payment);
   };
 
   createSavings = async (req: Request, res: Response): Promise<void> => {

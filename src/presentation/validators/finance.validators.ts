@@ -22,12 +22,6 @@ export const updateFinanceSettingsSchema = z.object({
   week1AnchorDate: z.string().date().nullable().optional(),
 });
 
-export const createDebtPaymentSchema = z.object({
-  weekStartDate: z.string().date(),
-  amount: z.number().positive(),
-  interestAmount: z.number().min(0).optional(),
-});
-
 export const createSavingsEntrySchema = z.object({
   weekStartDate: z.string().date(),
   amount: z.number().positive(),

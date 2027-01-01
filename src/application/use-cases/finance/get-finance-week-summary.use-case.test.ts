@@ -77,10 +77,10 @@ describe('GetFinanceWeekSummaryUseCase', () => {
     expect(summary.currency).toBe('MXN');
   });
 
-  it('netWorth = liquidez - deuda restante, NUNCA suma crédito', async () => {
+  it('netWorth is the liquidity: debt is only tracked and never subtracted', async () => {
     const useCase = makeUseCase([], { walletBalance: 10000, debtTotal: 3000 });
     const summary = await useCase.execute('user-1', '2026-09-05');
-    expect(summary.netWorth).toBe(7000);
+    expect(summary.netWorth).toBe(10000);
   });
 
   it('balance = totalIncome - totalExpense, expuesto explícitamente (antes el front lo calculaba solo)', async () => {
@@ -110,7 +110,7 @@ describe('GetFinanceWeekSummaryUseCase', () => {
     const useCase = makeUseCase([], { walletBalance: 5000, debtTotal: 9000 }, { debtPaid: 1000 });
     const summary = await useCase.execute('user-1', '2026-09-05');
     expect(summary.debtRemaining).toBe(9000);
-    expect(summary.netWorth).toBe(-4000);
+    expect(summary.netWorth).toBe(5000);
   });
 
   it('debtRemaining is not negative when payments were made with no captured debt', async () => {

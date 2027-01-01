@@ -111,7 +111,10 @@ import { GetFinanceWeekSummaryUseCase } from '../../../application/use-cases/fin
 import { CreateMoneyEntryUseCase } from '../../../application/use-cases/finance/create-money-entry.use-case';
 import { UpdateMoneyEntryUseCase } from '../../../application/use-cases/finance/update-money-entry.use-case';
 import { DeleteMoneyEntryUseCase } from '../../../application/use-cases/finance/delete-money-entry.use-case';
-import { CreateDebtPaymentUseCase } from '../../../application/use-cases/finance/create-debt-payment.use-case';
+import { DebtsUseCase } from '../../../application/use-cases/finance/debts/debts.use-case';
+import { DebtRecordsUseCase } from '../../../application/use-cases/finance/debts/debt-records.use-case';
+import { MysqlFinanceDebtRepository } from '../../database/mysql/repositories/mysql-finance-debt.repository';
+import { FinanceDebtController } from '../../../presentation/controllers/finance-debt.controller';
 import { CreateSavingsEntryUseCase } from '../../../application/use-cases/finance/create-savings-entry.use-case';
 import { ListFinanceAnnualIncomeUseCase } from '../../../application/use-cases/finance/list-finance-annual-income.use-case';
 import { UpsertFinanceAnnualIncomeUseCase } from '../../../application/use-cases/finance/upsert-finance-annual-income.use-case';
@@ -383,7 +386,11 @@ export function createServer(pool: Pool): Express {
   const createMoneyEntryUseCase = new CreateMoneyEntryUseCase(moneyEntryRepository, financeSettingsRepository);
   const updateMoneyEntryUseCase = new UpdateMoneyEntryUseCase(moneyEntryRepository, financeSettingsRepository);
   const deleteMoneyEntryUseCase = new DeleteMoneyEntryUseCase(moneyEntryRepository, financeSettingsRepository);
-  const createDebtPaymentUseCase = new CreateDebtPaymentUseCase(financeDebtPaymentRepository);
+  const financeDebtRepository = new MysqlFinanceDebtRepository(pool);
+  const financeDebtController = new FinanceDebtController(
+    new DebtsUseCase(financeDebtRepository),
+    new DebtRecordsUseCase(financeDebtRepository),
+  );
   const createSavingsEntryUseCase = new CreateSavingsEntryUseCase(financeSavingsRepository);
   const listFinanceAnnualIncomeUseCase = new ListFinanceAnnualIncomeUseCase(
     financeAnnualIncomeRepository,
@@ -593,7 +600,6 @@ export function createServer(pool: Pool): Express {
     createMoneyEntryUseCase,
     updateMoneyEntryUseCase,
     deleteMoneyEntryUseCase,
-    createDebtPaymentUseCase,
     createSavingsEntryUseCase,
     listFinanceAnnualIncomeUseCase,
     upsertFinanceAnnualIncomeUseCase,
@@ -735,6 +741,7 @@ export function createServer(pool: Pool): Express {
       fixedRoutineController,
       activityLogController,
       financeController,
+      financeDebtController,
       expensesController,
       weightController,
       weeklyLogController,

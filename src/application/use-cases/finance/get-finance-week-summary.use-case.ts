@@ -7,7 +7,7 @@ import { FinanceSavingsRepository } from '../../../domain/repositories/finance-s
 import { DailyExpenseRepository } from '../../../domain/repositories/daily-expense.repository';
 import { FixedMonthlyExpenseRepository } from '../../../domain/repositories/fixed-monthly-expense.repository';
 import { ChargeDueFixedExpensesUseCase } from '../expenses/charge-due-fixed-expenses.use-case';
-import { netWorth, round2, weeklyBalance } from '../../../shared/utils/finance-calculations';
+import { round2, weeklyBalance } from '../../../shared/utils/finance-calculations';
 import { addDaysUTC, formatDateOnly, parseDateOnly } from '../../../shared/utils/week';
 import { chargeFor, countedAmount, occurrencesBetween } from '../../../shared/utils/scheduled-expense';
 import { FixedExpenseChargeRepository } from '../../../domain/repositories/fixed-expense-charge.repository';
@@ -89,8 +89,8 @@ export class GetFinanceWeekSummaryUseCase {
       balance: weeklyBalance({ income: totalIncome, expense: totalExpense }),
       debtTotal: settings.debtTotal,
       debtPaid,
-      // debt_total ya baja con el capital de cada abono (ver recordPayment):
-      // es lo que se debe hoy. Restarle debtPaid lo descontaba dos veces.
+      // debtTotal/debtPaid/debtRemaining/weekAbono describe the single debt from
+      // before debt control (see DebtsUseCase); kept for older clients.
       debtRemaining: round2(settings.debtTotal),
       weekAbono,
       savingsAccumulated,
@@ -98,7 +98,8 @@ export class GetFinanceWeekSummaryUseCase {
       currency: weekCurrency,
       week1AnchorDate: settings.week1AnchorDate,
       walletBalance: settings.walletBalance,
-      netWorth: netWorth(settings.walletBalance, settings.debtTotal),
+      // Debt is only tracked (see DebtsUseCase): it is not subtracted.
+      netWorth: round2(settings.walletBalance),
     };
   }
 

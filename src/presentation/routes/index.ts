@@ -34,6 +34,8 @@ import { ActivityTimerController } from '../controllers/activity-timer.controlle
 import { fixedRoutineRoutes } from './fixed-routine.routes';
 import { activityLogRoutes } from './activity-log.routes';
 import { financeRoutes } from './finance.routes';
+import { financeDebtRoutes } from './finance-debt.routes';
+import { FinanceDebtController } from '../controllers/finance-debt.controller';
 import { expensesRoutes } from './expenses.routes';
 import { weightRoutes } from './weight.routes';
 import { weeklyLogRoutes } from './weekly-log.routes';
@@ -60,6 +62,7 @@ export interface ApiRoutesDeps {
   fixedRoutineController: FixedRoutineController;
   activityLogController: ActivityLogController;
   financeController: FinanceController;
+  financeDebtController: FinanceDebtController;
   expensesController: ExpensesController;
   weightController: WeightController;
   weeklyLogController: WeeklyLogController;
@@ -109,6 +112,10 @@ export function apiRoutes(deps: ApiRoutesDeps): Router {
   router.use(
     '/activity-suggestions',
     activitySuggestionRoutes(deps.activitySuggestionController, deps.authenticateMiddleware),
+  );
+  router.use(
+    '/finance/debts',
+    financeDebtRoutes(deps.financeDebtController, deps.authenticateMiddleware, deps.idempotencyRepository),
   );
   router.use(
     '/finance',

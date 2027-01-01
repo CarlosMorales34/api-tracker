@@ -5,7 +5,6 @@ import { idempotency } from '../middlewares/idempotency.middleware';
 import { validateBody } from '../middlewares/validate.middleware';
 import {
   confirmExpectedIncomeSchema,
-  createDebtPaymentSchema,
   createMoneyEntrySchema,
   createSavingsEntrySchema,
   dismissExpectedIncomeSchema,
@@ -17,7 +16,6 @@ import {
 } from '../validators/finance.validators';
 
 const CREATE_ENTRY_ROUTE = 'finance-entries:create';
-const CREATE_DEBT_PAYMENT_ROUTE = 'finance-debt-payments:create';
 const CREATE_SAVINGS_ROUTE = 'finance-savings:create';
 
 /**
@@ -263,52 +261,6 @@ export function financeRoutes(
    *         description: id no existe o no pertenece al usuario autenticado
    */
   router.delete('/entries/:id', controller.deleteEntry);
-
-  /**
-   * @openapi
-   * /api/finance/debt-payments:
-   *   post:
-   *     tags: [Finance]
-   *     summary: Registrar un abono a deuda en una semana del usuario autenticado
-   *     security:
-   *       - bearerAuth: []
-   *     parameters:
-   *       - in: header
-   *         name: Idempotency-Key
-   *         required: false
-   *         schema: { type: string }
-   *     requestBody:
-   *       required: true
-   *       content:
-   *         application/json:
-   *           schema:
-   *             type: object
-   *             required: [weekStartDate, amount]
-   *             properties:
-   *               weekStartDate: { type: string, format: date }
-   *               amount: { type: number, exclusiveMinimum: 0 }
-   *     responses:
-   *       201:
-   *         description: Abono registrado
-   *         content:
-   *           application/json:
-   *             schema:
-   *               type: object
-   *               properties:
-   *                 id: { type: string, format: uuid }
-   *                 weekStartDate: { type: string, format: date }
-   *                 amount: { type: number }
-   *       400:
-   *         description: Body inválido
-   *       401:
-   *         description: Access token faltante, inválido o expirado
-   */
-  router.post(
-    '/debt-payments',
-    idempotency(idempotencyRepository, CREATE_DEBT_PAYMENT_ROUTE),
-    validateBody(createDebtPaymentSchema),
-    controller.createDebtPayment,
-  );
 
   /**
    * @openapi

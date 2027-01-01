@@ -222,6 +222,14 @@ export const DATA_TABLES: TableSpec[] = [
     columns: { series_key: str(150), occurrence_date: date, scope: oneOf('occurrence', 'series'), created_at: createdAt },
   },
   { name: 'finance_debt_payments', columns: { id, week_start_date: date, amount: smallMoney, interest_amount: optional(money), created_at: createdAt } },
+  {
+    name: 'finance_debts',
+    columns: { id, name: str(100), amount: money, annual_rate: nullable(decimal(5, 2)), monthly_payment: nullable(smallMoney), ...timestamps },
+  },
+  {
+    name: 'finance_debt_records',
+    columns: { id, debt_id: ref('finance_debts'), paid_on: date, amount: smallMoney, interest_amount: optional(money), created_at: createdAt },
+  },
   { name: 'finance_savings_log', columns: { id, week_start_date: date, amount: smallMoney, created_at: createdAt } },
   { name: 'finance_annual_income', keys: [['year']], columns: { id, year: int, amount: money, ...timestamps } },
   { name: 'monthly_budgets', keys: [['year', 'month']], columns: { id, year: usmallint, month: utinyint, amount: money, currency: optional(str(3)), ...timestamps } },

@@ -10,20 +10,10 @@ import {
   installmentDueDate,
   nextMonthlyDate,
   unpaidInstallmentsCents,
-  netWorth,
   weeklyBalance,
 } from './finance-calculations';
 
 describe('finance-calculations', () => {
-  describe('netWorth', () => {
-    it('liquidez menos deuda -- NO suma crédito disponible', () => {
-      expect(netWorth(10000, 3000)).toBe(7000);
-    });
-    it('puede ser negativo si la deuda supera la liquidez', () => {
-      expect(netWorth(1000, 5000)).toBe(-4000);
-    });
-  });
-
   describe('creditAvailable', () => {
     it('límite menos adeudado', () => {
       expect(creditAvailable(30000, 8500)).toBe(21500);

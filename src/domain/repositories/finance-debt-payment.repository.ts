@@ -1,12 +1,6 @@
-import { DebtPayment } from '../entities/debt-payment.entity';
-
+// Payments of the single debt that existed before debt control. Nothing writes
+// them any more; they still count in the past expense totals.
 export interface FinanceDebtPaymentRepository {
-  // Registra el pago Y aplica sus consecuencias (bajar cartera por el total,
-  // bajar deuda por el capital, sin dejarla negativa) en una sola
-  // transacción -- nunca deuda y liquidez desincronizadas si algo falla a
-  // la mitad. walletDelta ya viene negativo; principalAmount es positivo
-  // (amount - interestAmount).
-  recordPayment(payment: DebtPayment & { userId: string }, walletDelta: number, principalAmount: number): Promise<void>;
   // Todas las semanas del usuario (debtPaid) vs. solo una semana (weekAbono).
   sumByUser(userId: string): Promise<number>;
   sumByUserAndWeek(userId: string, weekStartDate: string): Promise<number>;
